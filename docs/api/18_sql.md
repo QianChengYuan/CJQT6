@@ -277,7 +277,16 @@ model.close()
 | `clearTable()` | 清空表格数据（删除所有行） |
 | `fetchMore()` / `canFetchMore(): Bool` | 分页加载更多数据 / 是否还有更多 |
 | `getPtr(): Int64` | 获取指针 |
-| `close()` / `delete()` | 释放资源 |
+| `QSqlTableModel.fromPtr(ptr: Int64): QSqlTableModel` | 从原生指针**借用**包装（静态方法）：不接管所有权，`close()` 只标记关闭；同样会注册存活表（G14 铁律） |
+| `isClosed(): Bool` / `isValid(): Bool` / `checkValid()` | 资源状态查询（G13：本类已实现 `QtResource`） |
+| `close()` / `delete()` | 释放资源（借用包装只标记关闭，不删除底层对象） |
+
+> **G13：本类现在是 `QtResource`** —— 可用于 `try (m = QSqlTableModel(conn)) { ... }`，也可放进 `ResourceContainer`/`JsonScope`。
+>
+> **释放顺序规矩（不可违反）**：`view → proxy → source model → 数据库连接`。
+> Qt 里 view 不拥有 model、proxy 不拥有 source，所以要先 `view.delete()`，再 `proxy.delete()`（它会解绑 source），
+> 然后 `model.close()`，最后关 `QSqlDatabase`；顺序颠倒会让 proxy 持有已释放的 source 指针（use-after-free）。
+> 长生命周期模型不要用 `try-with-resources`，由应用级 `app_state` 持有并逆序释放；`try` 只用于"生命周期 = 该代码块"的临时模型。
 
 **编辑策略常量** (`EditStrategy`，对应 Qt `QSqlTableModel::EditStrategy`):
 | 常量 | 值 | 说明 |

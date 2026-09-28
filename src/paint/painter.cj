@@ -1,5 +1,9 @@
 package cjqt6.paint
 
+// G9：便捷重载需要 cjqt6.gui 的纯值类型几何类型（Point/Rect/PointF/RectF）。
+// 依赖方向 gui → core、paint → gui，无环。
+import cjqt6.gui.*
+
 // ============================================================
 // 颜色类
 // ============================================================
@@ -300,6 +304,29 @@ public struct TextAlignment {
 
     public operator func |(other: TextAlignment): TextAlignment {
         TextAlignment(value | other.value)
+    }
+}
+
+/// 多边形填充规则（对齐 Qt::FillRule）
+public enum FillRule {
+    | OddEvenFill
+    | WindingFill
+
+    public prop value: Int32 {
+        get() {
+            match (this) {
+                case OddEvenFill => 0
+                case WindingFill => 1
+            }
+        }
+    }
+
+    public operator func ==(other: FillRule): Bool {
+        this.value == other.value
+    }
+
+    public operator func !=(other: FillRule): Bool {
+        this.value != other.value
     }
 }
 
@@ -932,6 +959,12 @@ public class QPainter {
         unsafe { qPainterDrawRect(ptr, x, y, w, h) };
         this
     }
+
+    /// 绘制圆角矩形；xRadius / yRadius 为水平、垂直方向的圆角半径（像素），传 0 即直角
+    public func drawRoundedRect(x: Int32, y: Int32, w: Int32, h: Int32, xRadius: Float32, yRadius: Float32): QPainter {
+        unsafe { qPainterDrawRoundedRect(ptr, x, y, w, h, xRadius, yRadius) };
+        this
+    }
     public func drawEllipse(x: Int32, y: Int32, w: Int32, h: Int32): QPainter {
         unsafe { qPainterDrawEllipse(ptr, x, y, w, h) };
         this
@@ -947,6 +980,91 @@ public class QPainter {
     public func drawPie(x: Int32, y: Int32, w: Int32, h: Int32, start: Int32, span: Int32): QPainter {
         unsafe { qPainterDrawPie(ptr, x, y, w, h, start, span) };
         this
+    }
+
+    /// 绘制多边形（闭合 + 按 `fillRule` 填充）
+    ///
+    /// `points` 为**交错坐标**数组 `[x0, y0, x1, y1, ...]`（长度须为偶数）；元素不足 3 个点时
+    /// **静默忽略**（不崩溃）。`fillRule` 传 `FillRule.OddEvenFill.value`（0，默认）或
+    /// `FillRule.WindingFill.value`（1）。
+    public func drawPolygon(points: Array<Int32>, fillRule!: Int32 = 0): QPainter {
+        if (points.size < 6) {
+            return this
+        }
+        unsafe {
+            var handle = acquireArrayRawData(points)
+            qPainterDrawPolygon(ptr, handle.pointer, Int32(points.size / 2), fillRule)
+            releaseArrayRawData(handle)
+        }
+        this
+    }
+
+    /// 绘制折线（不闭合、不填充）；`points` 含义同上，至少 2 个点
+    public func drawPolyline(points: Array<Int32>): QPainter {
+        if (points.size < 4) {
+            return this
+        }
+        unsafe {
+            var handle = acquireArrayRawData(points)
+            qPainterDrawPolyline(ptr, handle.pointer, Int32(points.size / 2))
+            releaseArrayRawData(handle)
+        }
+        this
+    }
+
+    /// 绘制凸多边形（要求输入确为凸多边形，比 `drawPolygon` 快）
+    public func drawConvexPolygon(points: Array<Int32>): QPainter {
+        if (points.size < 6) {
+            return this
+        }
+        unsafe {
+            var handle = acquireArrayRawData(points)
+            qPainterDrawConvexPolygon(ptr, handle.pointer, Int32(points.size / 2))
+            releaseArrayRawData(handle)
+        }
+        this
+    }
+
+    // ---- G9：几何值类型便捷重载（内部摊平成交错数组，复用上面的原生路径） ----
+
+    /// 绘制多边形（`Array<Point>` 便捷版，等价于 `drawPolygon(pointsToIntArray(pts), fillRule)`）
+    public func drawPolygon(points: Array<Point>, fillRule!: Int32 = 0): QPainter {
+        drawPolygon(pointsToIntArray(points), fillRule: fillRule)
+    }
+
+    /// 绘制折线（`Array<Point>` 便捷版）
+    public func drawPolyline(points: Array<Point>): QPainter {
+        drawPolyline(pointsToIntArray(points))
+    }
+
+    /// 绘制凸多边形（`Array<Point>` 便捷版）
+    public func drawConvexPolygon(points: Array<Point>): QPainter {
+        drawConvexPolygon(pointsToIntArray(points))
+    }
+
+    /// 绘制矩形（`Rect` 便捷版）
+    public func drawRect(r: Rect): QPainter {
+        drawRect(r.x, r.y, r.width, r.height)
+    }
+
+    /// 绘制矩形（`RectF` 便捷版，四舍五入取整）
+    public func drawRect(r: RectF): QPainter {
+        drawRect(r.toRect())
+    }
+
+    /// 绘制圆角矩形（`Rect` 便捷版）
+    public func drawRoundedRect(r: Rect, xRadius: Float32, yRadius: Float32): QPainter {
+        drawRoundedRect(r.x, r.y, r.width, r.height, xRadius, yRadius)
+    }
+
+    /// 绘制圆角矩形（`RectF` 便捷版，四舍五入取整）
+    public func drawRoundedRect(r: RectF, xRadius: Float32, yRadius: Float32): QPainter {
+        drawRoundedRect(r.toRect(), xRadius, yRadius)
+    }
+
+    /// 在矩形区域内绘制文本（`Rect` 便捷版）
+    public func drawTextRect(r: Rect, flags: Int32, s: String): QPainter {
+        drawTextRect(r.x, r.y, r.width, r.height, flags, s)
     }
 
     public func drawText(x: Int32, y: Int32, s: String): QPainter {
@@ -1128,6 +1246,9 @@ foreign func qPainterDrawLine(p: Int64, x1: Int32, y1: Int32, x2: Int32, y2: Int
 
 foreign func qPainterDrawRect(p: Int64, x: Int32, y: Int32, w: Int32, h: Int32): Unit
 
+foreign func qPainterDrawRoundedRect(p: Int64, x: Int32, y: Int32, w: Int32, h: Int32, xRadius: Float32,
+    yRadius: Float32): Unit
+
 foreign func qPainterDrawEllipse(p: Int64, x: Int32, y: Int32, w: Int32, h: Int32): Unit
 
 foreign func qPainterDrawEllipseCenter(p: Int64, cx: Int32, cy: Int32, rx: Int32, ry: Int32): Unit
@@ -1135,6 +1256,13 @@ foreign func qPainterDrawEllipseCenter(p: Int64, cx: Int32, cy: Int32, rx: Int32
 foreign func qPainterDrawArc(p: Int64, x: Int32, y: Int32, w: Int32, h: Int32, s: Int32, sp: Int32): Unit
 
 foreign func qPainterDrawPie(p: Int64, x: Int32, y: Int32, w: Int32, h: Int32, s: Int32, sp: Int32): Unit
+
+// 多边形/折线：points 为交错坐标 [x0, y0, x1, y1, ...]，count 为**点数**（非元素个数）
+foreign func qPainterDrawPolygon(p: Int64, points: CPointer<Int32>, count: Int32, fillRule: Int32): Unit
+
+foreign func qPainterDrawPolyline(p: Int64, points: CPointer<Int32>, count: Int32): Unit
+
+foreign func qPainterDrawConvexPolygon(p: Int64, points: CPointer<Int32>, count: Int32): Unit
 
 foreign func qPainterDrawText(p: Int64, x: Int32, y: Int32, t: CString): Unit
 

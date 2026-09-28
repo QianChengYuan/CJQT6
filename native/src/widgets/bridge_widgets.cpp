@@ -177,6 +177,14 @@ void qButtonSetOnClick(int64_t ptr, void (*callback)(int64_t)) {
     }
 }
 
+// 以代码触发一次点击（等价用户点击）：让"关闭按钮"这类交互在自测里能被真实驱动
+void qButtonClick(int64_t ptr) {
+    QPushButton* button = reinterpret_cast<QPushButton*>(ptr);
+    if (button) {
+        button->click();
+    }
+}
+
 // ���ð�ťͼ�꣨���ļ�·����
 void qButtonSetIcon(int64_t ptr, const char* iconPath) {
     QPushButton* button = reinterpret_cast<QPushButton*>(ptr);

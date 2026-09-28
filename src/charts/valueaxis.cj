@@ -20,6 +20,11 @@ foreign func qValueAxisSetMin(ptr: Int64, min: Float64): Unit
 
 foreign func qValueAxisSetMax(ptr: Int64, max: Float64): Unit
 
+// 读回轴范围（自测断言"范围确实按数据设进去了"）
+foreign func qValueAxisMin(ptr: Int64): Float64
+
+foreign func qValueAxisMax(ptr: Int64): Float64
+
 // ============================================================
 // QValueAxis - 数值坐标轴
 //
@@ -61,6 +66,18 @@ public class QValueAxis {
     public func setRange(min: Float64, max: Float64): Unit {
         checkValid()
         unsafe { qValueAxisSetRange(ptr, min, max) }
+    }
+
+    /// 当前轴最小值（读回，便于断言范围确实生效）
+    public func min(): Float64 {
+        checkValid()
+        unsafe { return qValueAxisMin(ptr) }
+    }
+
+    /// 当前轴最大值
+    public func max(): Float64 {
+        checkValid()
+        unsafe { return qValueAxisMax(ptr) }
     }
 
     /// 设置刻度数量

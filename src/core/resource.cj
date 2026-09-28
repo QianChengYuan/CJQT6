@@ -54,7 +54,11 @@ public open class GuiThreadViolationException <: QtException {
 // ============================================================
 
 /// Qt资源接口，支持 try-with-resources 模式
-public interface QtResource {
+///
+/// 注意：`try (r = ...)` 语法要求资源类型实现 **`std.core.Resource`**（只有 `isClosed()`/`close()` 两个成员），
+/// 与仓颉自己的 `QtResource` 是两套接口 —— 此前只实现 `QtResource` 的封装类**并不能**用于 `try`。
+/// 现让 `QtResource <: Resource`（本接口本来就要求这两个成员），于是所有封装类都真正支持 try-with-resources。
+public interface QtResource <: Resource {
     /// 资源是否已关闭
     func isClosed(): Bool
 

@@ -66,16 +66,49 @@ try (widget = QWidget()) {
 }  // 自动调用 close()
 ```
 
+> **注意（本轮修复）**：`try (r = ...)` 语法要求资源类型实现 **`std.core.Resource`**（只有 `isClosed()`/`close()` 两个成员），
+> 而库自身的 `QtResource` 原先**并未继承它** —— 也就是说在修复前，这段示例其实**编译不过**（库内只在注释里出现过这种写法）。
+> 现已改为 `QtResource <: Resource`，因此**所有**封装类（控件、模型、JsonScope…）都真正支持 try-with-resources。
+
 ### QtResource 接口
 
-实现了 QtResource 接口的类支持 `close()` 和 `isClosed()` 方法。
+实现 QtResource 接口的类支持 `close()`/`isClosed()`，并额外提供指针与有效性查询：
 
 ```cangjie
-interface QtResource {
-    func isClosed(): Bool    // 检查资源是否已释放
-    func close(): Unit       // 释放资源
+public interface QtResource <: Resource {   // Resource 来自 std.core，try-with-resources 认的就是它
+    func isClosed(): Bool     // 检查资源是否已释放
+    func close(): Unit        // 释放资源
+    func getPtr(): Int64      // 原生指针（纯仓颉辅助类型返回 0）
+    func isValid(): Bool      // 未关闭且底层对象仍存活
+    func checkValid(): Unit   // 无效时抛 ResourceDisposedException
 }
 ```
+
+### JsonScope - JSON 派生对象的批量释放（G8）
+
+native 侧 JSON 的 `object()/array()/value()/at()/toObject()/toArray()` **每一层都 `new` 一个堆对象**，
+仓颉侧 `close()` 一律 `delete`，漏关一个就泄漏。`JsonScope` 把"登记 + 批量逆序释放"收进一个作用域：
+
+```cangjie
+try (scope = JsonScope()) {
+    let doc = scope.own(QJsonDocument(body))          // doc 本身也是堆对象
+    let root = scope.own(doc.object())
+    let tags = scope.own(root.value("tags"))          // 中间 QJsonValue 同样要 own！
+    let arr = scope.own(QJsonArray(tags.toArray()))
+    println(arr.size())
+}   // 出作用域一次性逆序 close，无泄漏
+
+// 也可手动控制：scope.close() / scope.size()（登记数）/ scope.failureCount()（释放失败数）
+```
+
+| 方法 | 说明 |
+|------|------|
+| `own<T>(v: T): T where T <: QtResource` | 登记派生对象并原样返回（便于链式）；已关闭的对象不入册，作用域已关闭时**立即释放** |
+| `size(): Int32` | 已登记且未释放的对象个数 |
+| `failureCount(): Int32` | 释放过程中抛过异常的对象个数（正常流程恒为 0） |
+| `close()` / `isClosed()` / `isValid()` / `checkValid()` | 逆序释放（幂等）；本类型不持有 native 对象，`getPtr()` 恒为 0 |
+
+> **纪律**：凡是从其它 JSON 对象派生的对象（含 `value()`/`at()` 返回的中间 `QJsonValue`）都要 `own()`，否则仍会漏。
 
 ### 异常处理
 
@@ -272,6 +305,56 @@ window.show()
 | `isValid(): Bool` | 检查对象是否有效 |
 | `setOnDestroyed(callback: VoidCallback)` | 设置控件销毁回调 |
 | `disconnectDestroyed()` | 断开控件销毁信号 |
+| `move(x: Int32, y: Int32)` | 移动控件（屏幕坐标） |
+| `setFixedSize(width: Int32, height: Int32)` | 设置固定尺寸 |
+| `setWindowFlags(flags: Int32)` | 设置窗口标志（`WindowFlags.*` 按位或） |
+| `windowFlags(): Int32` | 读回窗口标志（可断言无边框/置顶是否生效） |
+| `setAttribute(attribute: Int32, on!: Bool = true)` | 设置控件/窗口属性（`WidgetAttribute.*`） |
+| `testAttribute(attribute: Int32): Bool` | 读回控件属性（断言属性确实生效） |
+| `adjustSize()` | 按内容自适应尺寸（`resize()` 的反面） |
+
+> `widgetHasAttribute(ptr: Int64, attr: Int32): Bool` 是对应的**指针版**读回，
+> 便于对只拿到裸指针的对象（如组件内部窗口）做检查。
+>
+> `QtWidgetCore` 已下沉这些通用能力：`x()/y()/width()/height()`、`move`、`show`/`hide`、
+> `adjustSize`、`setWindowFlags`/`windowFlags`、`testAttribute`、`setLayout`、
+> `setOnCloseCapture(...)`/`disconnectClose(id)` —— 因此 `QMainWindow`、`QEventWidget`（自绘控件）
+> 这类"不是 `QWidget` 类包装"的对象同样可用；只有 `setAttribute`（带可选命名参数，
+> 仓颉不允许出现在抽象函数里）由 `QWidget` / `QEventWidget` 各自提供，语义一致。
+
+#### 窗口标志与控件属性（无边框窗口）
+
+`WindowFlags` / `WidgetAttribute` 的取值**与 Qt 头文件逐个核对**（`QtCore/qnamespace.h`）：
+
+```cangjie
+// 无边框 + 不占任务栏 + 置顶（轻提示 / 通知卡片这类浮层）
+card.setWindowFlags(WindowFlags.FramelessWindowHint | WindowFlags.Tool | WindowFlags.WindowStaysOnTopHint)
+card.setAttribute(WidgetAttribute.TranslucentBackground)  // 圆角/半透明的前提
+card.setAttribute(WidgetAttribute.ShowWithoutActivating)  // 弹窗不抢焦点
+card.adjustSize()                                          // 按内容算尺寸
+card.move(x, y)                                            // 再定位
+card.show()
+```
+
+| 常量 | 值 | 说明 |
+|------|----|------|
+| `WindowFlags.Widget / Window / Dialog / Popup / Tool / ToolTip` | 0 / 1 / 2 / 9 / 10 / 12 | 窗口类型；`Tool` 不进任务栏，`ToolTip` 不抢焦点 |
+| `WindowFlags.FramelessWindowHint` | 2048 (0x800) | 无系统边框 |
+| `WindowFlags.WindowTitleHint` | 4096 (0x1000) | 标题栏提示 |
+| `WindowFlags.WindowStaysOnTopHint` | 262144 (0x40000) | 置顶 |
+| `WindowFlags.WindowMinimizeButtonHint` / `Maximum` / `Close` | 16384 / 32768 / 134217728 | 最小化/最大化/关闭按钮 |
+| `WindowFlags.WindowTransparentForInput` | 524288 | 鼠标穿透 |
+| `WindowFlags.WindowDoesNotAcceptFocus` | 2097152 | 不接受焦点 |
+| `WidgetAttribute.TransparentForMouseEvents` | 51 | 鼠标事件穿透 |
+| `WidgetAttribute.QuitOnClose` | 76 | 该窗口是否参与"最后一个窗口关闭即退出"（浮层提示应设 false） |
+| `WidgetAttribute.StyledBackground` | 93 | 让 QSS 的 `background` 参与绘制；⚠️ **半透明窗口下对纯 QWidget 无效**（见 `07_events.md` 自绘小节） |
+| `WidgetAttribute.ShowWithoutActivating` | 98 | 显示时不激活 |
+| `WidgetAttribute.TranslucentBackground` | 120 | 背景可透明 |
+
+> ⚠️ **历史缺陷（已修正）**：`WindowStaysOnTopHint`（旧值 4096 = `WindowTitleHint`）、
+> `WindowMinimizeButtonHint`（旧值 8）、`WindowMaximizeButtonHint`（旧值 16）、
+> `WindowCloseButtonHint`（旧值 32）四个常量此前是自造值，与 Qt 不符 —— 用它们设窗口标志
+> 得不到预期效果（且不报错）。现已按 Qt 6.9.1 头文件修正。
 
 ---
 
@@ -760,6 +843,11 @@ let ratio = QScreen.primaryDevicePixelRatio()  // 缩放比
 let scale = QScreen.scaleFactor()                     // 缩放因子
 let phys = QScreen.logicalToPhysical(100)             // 逻辑→物理像素
 let logic = QScreen.physicalToLogical(200)            // 物理→逻辑像素
+
+// 可用区（工作区，已排除任务栏/Dock）—— 贴边定位必须用它
+let (ax, ay, aw, ah) = QScreen.primaryAvailableGeometry()
+// 例如把浮层放到右下角（m 为外边距）：
+//   x = ax + aw - w - m ; y = ay + ah - h - m
 ```
 
 **方法**（全部为静态方法）:
@@ -773,6 +861,11 @@ let logic = QScreen.physicalToLogical(200)            // 物理→逻辑像素
 | `primaryWidth(): Int32` | 主屏宽度（像素） |
 | `primaryHeight(): Int32` | 主屏高度（像素） |
 | `primaryRefreshRate(): Float64` | 主屏刷新率 |
+| `primaryAvailableX(): Int32` | 主屏可用区左上角 X（排除任务栏） |
+| `primaryAvailableY(): Int32` | 主屏可用区左上角 Y |
+| `primaryAvailableWidth(): Int32` | 主屏可用区宽度 |
+| `primaryAvailableHeight(): Int32` | 主屏可用区高度 |
+| `primaryAvailableGeometry(): (Int32, Int32, Int32, Int32)` | 可用区几何 `(x, y, w, h)` |
 | `scaleFactor(): Float64` | DPI 缩放因子（devicePixelRatio 别名） |
 | `logicalToPhysical(logical: Int32): Int32` | 逻辑像素转物理像素 |
 | `physicalToLogical(physical: Int32): Int32` | 物理像素转逻辑像素 |
@@ -957,6 +1050,10 @@ JsonType.undefinedType() // 6
 | `remove(key: String)` | 移除键 |
 | `size(): Int32` / `isEmpty(): Bool` | 大小/空判断 |
 | `keyAt(index: Int32): String` | 按索引获取键名 |
+| `getString(key: String): String` | **扁平取值**：直接读字符串字段，不产生 JSON 堆对象（G8） |
+| `getInt(key: String, defaultVal!: Int64 = 0): Int64` | 扁平读整数（`defaultVal` 为命名参数） |
+| `getDouble(key: String, defaultVal!: Float64 = 0.0): Float64` | 扁平读浮点 |
+| `getBool(key: String, defaultVal!: Bool = false): Bool` | 扁平读布尔 |
 | `getPtr(): Int64` / `close()` | 指针与资源释放 |
 
 **QJsonArray 方法**:
@@ -967,6 +1064,9 @@ JsonType.undefinedType() // 6
 | `at(index: Int32): QJsonValue` | 按索引取值 |
 | `size(): Int32` / `isEmpty(): Bool` | 大小/空判断 |
 | `removeAt(index: Int32)` | 移除元素 |
+| `getStringAt(index: Int32): String` | **扁平取值**：直接读字符串元素，不产生 JSON 堆对象（G8） |
+| `getIntAt(index: Int32, defaultVal!: Int64 = 0): Int64` | 扁平读整数（越界/类型不符返回默认值） |
+| `getDoubleAt(index: Int32, defaultVal!: Float64 = 0.0): Float64` | 扁平读浮点 |
 | `getPtr(): Int64` / `close()` | 指针与资源释放 |
 
 **QJsonValue 方法**:
@@ -985,6 +1085,32 @@ JsonType.undefinedType() // 6
 | `toObject(): Int64` / `toArray(): Int64` | 转对象/数组指针 |
 | `isNull()` / `isString()` / `isArray()` / `isObject()` / `isBool()` / `isDouble(): Bool` | 类型判断 |
 | `getPtr(): Int64` / `close()` | 指针与资源释放 |
+
+> **G8：读一层字段优先用扁平 getter。**
+> `value(key)` / `at(index)` / `object()` / `array()` / `toObject()` / `toArray()` **每调用一次都会
+> `new` 一个 JSON 堆对象**，必须逐个 `close()`；漏一个就是泄漏（每秒轮询、连续运行数小时的应用必挂）。
+> 只读一层时用 `getString/getInt/getDouble/getBool`（对象）或 `getStringAt/getIntAt/getDoubleAt`（数组），
+> 它们在 C++ 侧直接取值，**不产生任何堆对象**（取值失败返回默认值，取字符串失败返回空串）。
+>
+> 需要多层遍历时，用 `JsonScope` 把派生对象统一登记批量释放：
+>
+> ```cangjie
+> import cjqt6.core.*
+>
+> let doc = QJsonDocument(body)
+> try (scope = JsonScope()) {
+>     let root = scope.own(doc.object())                       // 派生对象入册
+>     let tagsVal = scope.own(root.value("tags"))
+>     let tags = scope.own(QJsonArray(tagsVal.toArray()))
+>     println(root.getInt("code", defaultVal: -1))             // 扁平取值：不新增堆对象
+>     println(tags.getStringAt(0))
+> }   // 退出作用域自动逆序释放
+> doc.close()
+> ```
+>
+> **定量验证**（`src/test/json_flat_test.cj`）：一万轮扁平读取堆对象数**零增长**；2000 轮 `JsonScope`
+> 遍历后回到基线。可用两个探针自查：`jsonHeapLiveCount(): Int64`（JSON 堆对象存活数）、
+> `aliveObjectCount(): Int32`（QObject 存活表条目数，反复 create/close 后应回到原值）。
 
 ---
 

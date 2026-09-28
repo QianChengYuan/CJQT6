@@ -55,6 +55,9 @@ foreign func qUntrackObject(ptr: Int64): Unit
 
 foreign func qIsObjectAlive(ptr: Int64): Bool
 
+// 测试用定量探针（G14）
+foreign func qAliveObjectCount(): Int32
+
 /// 注册对象到 native 存活表（对象创建后调用）
 public func trackObject(ptr: Int64): Unit {
     unsafe { qTrackObject(ptr) }
@@ -68,4 +71,12 @@ public func untrackObject(ptr: Int64): Unit {
 /// 查询对象是否仍存活；未 track 的对象视为存活
 public func isObjectAlive(ptr: Int64): Bool {
     unsafe { qIsObjectAlive(ptr) }
+}
+
+/// 当前对象存活表条目数（测试用定量探针）
+///
+/// 统计的是"条目数"（含已标记失效但尚未注销的条目），用于断言
+/// "反复 create/close 不应导致存活表无界增长"——正常成对使用时数值应稳定。
+public func aliveObjectCount(): Int32 {
+    unsafe { qAliveObjectCount() }
 }

@@ -3,6 +3,7 @@ package cjqt6.test
 import cjqt6.core.*
 import cjqt6.multimedia.*
 import cjqt6.paint.*
+import cjqt6.gui.*
 import std.math.*
 import std.unittest.*
 
@@ -977,6 +978,73 @@ class QPainterTests {
         painter.drawPie(50, 50, 60, 60, 0, 90 * 16)
         @Expect(painter.isActive(), true)
         painter.end()
+        img.delete()
+    }
+
+    @TestCase
+    func testDrawRoundedRect() {
+        let img = QImage.withSize(100, 100)
+        let painter = QPainter(img.getPtr())
+        let brush = QBrush(QColor(0, 200, 120))
+        painter.setBrush(brush)
+        // 此前 QPainter 未封装 drawRoundedRect，本行编译不过
+        painter.drawRoundedRect(10, 10, 60, 40, 8.0f32, 8.0f32)
+        painter.drawRoundedRect(10, 60, 60, 30, 0.0f32, 0.0f32) // 半径 0 等价直角
+        @Expect(painter.isActive(), true)
+        painter.end()
+        brush.delete()
+        img.delete()
+    }
+
+    /// 多边形 / 折线 / 凸多边形（此前 QPainter 完全没有封装这三个方法，
+    /// 自绘面积图只能退化成 QPainterPath 逐点 lineTo）
+    @TestCase
+    func testDrawPolygonPolylineConvexPolygon() {
+        let img = QImage.withSize(120, 120)
+        let painter = QPainter(img.getPtr())
+        let brush = QBrush(QColor(0, 200, 120))
+        painter.setBrush(brush)
+        // 三角形，交错坐标 [x0, y0, x1, y1, x2, y2]
+        painter.drawPolygon([10, 10, 100, 10, 55, 100])
+        // 指定填充规则（WindingFill）
+        painter.drawPolygon([10, 10, 100, 10, 55, 100], fillRule: FillRule.WindingFill.value)
+        // 折线（不闭合、不填充）
+        painter.drawPolyline([10, 110, 60, 90, 110, 110])
+        // 凸多边形
+        painter.drawConvexPolygon([20, 20, 80, 20, 80, 80, 20, 80])
+        // 元素不足 → 静默忽略（不崩溃）
+        painter.drawPolygon([1, 2])
+        painter.drawPolyline(Array<Int32>())
+        @Expect(painter.isActive(), true)
+        painter.end()
+        brush.delete()
+        img.delete()
+    }
+
+    @TestCase
+    func testFillRuleConstants() {
+        @Expect(FillRule.OddEvenFill.value, 0)
+        @Expect(FillRule.WindingFill.value, 1)
+    }
+
+    /// G9：几何值类型便捷重载（内部摊平成交错数组，复用同一套原生绘制路径）
+    @TestCase
+    func testDrawWithGeometryTypes() {
+        let img = QImage.withSize(120, 120)
+        let painter = QPainter(img.getPtr())
+        let brush = QBrush(QColor(0, 200, 120))
+        painter.setBrush(brush)
+        painter.drawRect(Rect(5, 5, 50, 30))
+        painter.drawRect(RectF(5.0, 40.0, 50.0, 30.0))
+        painter.drawRoundedRect(Rect(60, 5, 50, 30), 6.0f32, 6.0f32)
+        painter.drawRoundedRect(RectF(60.0, 40.0, 50.0, 30.0), 6.0f32, 6.0f32)
+        painter.drawPolygon([Point(10, 80), Point(100, 80), Point(55, 115)])
+        painter.drawPolyline([Point(10, 116), Point(60, 96), Point(110, 116)])
+        painter.drawConvexPolygon([Point(20, 20), Point(80, 20), Point(80, 80), Point(20, 80)])
+        painter.drawTextRect(Rect(0, 0, 120, 20), TextAlignment.Center.value, "geo")
+        @Expect(painter.isActive(), true)
+        painter.end()
+        brush.delete()
         img.delete()
     }
 

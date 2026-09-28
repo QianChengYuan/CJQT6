@@ -340,11 +340,14 @@ w.setOnValueChanged({ value: Int32 => println(value) })
 | 场景 | 规则 |
 |------|------|
 | 自建 QObject 封装 | `init` 内 `trackObject(ptr)`；`close()` 先判 `isObjectAlive(ptr)` |
+| **从指针创建包装**（静态工厂 `createXxx(ptr)` / 借用 `fromPtr(ptr)` / `init(ptr: Int64)`） | **同样必须 `trackObject(ptr)`**：存活表按原生地址索引，"地址复用 + 陈旧死条目"会把新建包装误判成已失效（G14，见 `src/test/reverse_invalidation_test.cj`）。同时该借用包装的 `close()` **不得 `untrackObject`** |
 | 被父容器接管（`chart.addSeries` / `view.setChart` / 布局 `addWidget` 等） | **只 untrack，不 delete**，交由父对象级联释放 |
 | `QPainter.fromPtr(ptr)` | **借用**包装（`owned=false`），其 `close()` 是**空操作**，不构成泄漏源 |
 | `QPainter()` / `QPainter(device)` | **自建**（`owned=true`），**必须 `close()`**，且 `close()` 后不可复用该实例 |
 | `QEventWidget.close()` | 先 `clearAllCallbacks()` 再删底层对象（幂等） |
 | `QProcess` 退出 | 先 `kill()` 再 `close()`，防僵尸进程 |
+
+**存活表铁律（G14，地址复用不得误判新对象）**：native 存活表 `g_aliveObjs` 以**原生地址**为键，`destroyed` 回调只把条目「标记为死」而**不删除条目**（否则失去级联失效检测能力），于是"某个地址曾经死过"会长期留痕；而 `qIsObjectAlive` 对**未注册**地址的语义是"视为存活"。两者叠加就成了定时炸弹：**任何不注册的包装路径**，只要其原生对象恰好落在某个已销毁对象用过的地址上（分配器复用地址极其常见），`isValid()` / `checkValid()` 就会立刻把它判成"底层 Qt 对象已失效"，表现为**随机、与用例顺序相关**的失败。修法只有一条：**凡是 QObject 包装，无论自建、静态工厂还是借用包装，创建时一律 `trackObject(ptr)`**（借用包装的 `close()` 不要 `untrackObject`，把释放责任留给拥有者）。已在 `QSplitter.createHorizontal/Vertical`、`QWidget.fromPtr`、`QMenuBar/QStatusBar/QMenu(ptr)`、`QNetworkReply.fromPtr` 上落实。
 
 **回调体内禁止释放所属对象（P1-5）**：`setOnXxxCapture` / `setOnXxx` 的回调体内**不要**调用 `close()`、`SignalConnection.disconnect()`，也不要删除该回调所属的 QTimer/QObject——否则正在派发的事件源会在自己的回调中途被销毁。正确分工是：**回调内只更新状态**，释放由**回调之外**的 `close()` 统一负责（范式见 `src/richwidgets/toast.cj` 的 `handleTimeout()` 与 `release()`）。
 

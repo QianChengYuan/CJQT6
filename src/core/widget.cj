@@ -19,6 +19,25 @@ foreign func qWidgetSetFixedSize(ptr: Int64, width: Int32, height: Int32): Unit
 foreign func qWidgetSetWindowIcon(ptr: Int64, iconPath: CString): Unit
 // QWidget::setWindowFlags() - 设置窗口标志
 foreign func qWidgetSetWindowFlags(ptr: Int64, flags: Int32): Unit
+// QWidget::windowFlags() - 读回窗口标志（自测断言用）
+foreign func qWidgetWindowFlags(ptr: Int64): Int32
+// QWidget::setAttribute() - 设置控件/窗口属性（attr 取 WidgetAttribute 常量）
+foreign func qWidgetSetAttribute(ptr: Int64, attribute: Int32, on: Int32): Unit
+// QWidget::adjustSize() - 按内容自适应尺寸
+foreign func qWidgetAdjustSize(ptr: Int64): Unit
+// QWidget::testAttribute() - 读回控件属性
+foreign func qWidgetTestAttribute(ptr: Int64, attribute: Int32): Int32
+
+/// 按原生指针读回控件属性（`QWidget.setAttribute` 的配套读接口）
+///
+/// 用途：断言属性**确实生效**（如 `WidgetAttribute.QuitOnClose == false` 让浮层不阻塞退出），
+/// 也便于对只有裸指针的对象（如组件内部的卡片窗口）做检查。
+public func widgetHasAttribute(ptr: Int64, attribute: Int32): Bool {
+    if (ptr == 0) {
+        return false
+    }
+    unsafe { return qWidgetTestAttribute(ptr, attribute) == 1 }
+}
 // QWidget::findChild() - 按 objectName 递归查找子控件（返回 QWidget*，未找到返回 0）
 foreign func qWidgetFindChild(ptr: Int64, name: CString): Int64
 // QWidget::update() - 请求重绘
@@ -81,6 +100,10 @@ public class QWidget <: QtWidget {
         unsafe { qWidgetDelete(w.ptr) }
         w.ptr = p
         w.owned = false
+        // 借用包装同样要注册存活表（`findChild` / `QUiLoader.load` 都走这里）：
+        // 不注册的话，"未注册 ⇒ 视为存活"的规则会被地址复用时的陈旧死条目推翻，
+        // 新建的借用包装会被 isValid()/checkValid() 误判为已失效（见 reverse_invalidation_test.cj）。
+        trackObject(p)
         return w
     }
 
@@ -219,6 +242,38 @@ public class QWidget <: QtWidget {
     public func setWindowFlags(flags: Int32): Unit {
         checkValid();
         unsafe { qWidgetSetWindowFlags(ptr, flags) }
+    }
+
+    /// 读回当前窗口标志（可与 `WindowFlags.*` 按位与断言；自测/排障用）
+    public func windowFlags(): Int32 {
+        checkValid();
+        unsafe { qWidgetWindowFlags(ptr) }
+    }
+
+    /// 设置控件/窗口属性（`attr` 取 `WidgetAttribute` 常量）
+    ///
+    /// 典型用途：无边框半透明卡片（`WidgetAttribute.TranslucentBackground`）、
+    /// 弹出时不抢焦点（`WidgetAttribute.ShowWithoutActivating`）。
+    public func setAttribute(attribute: Int32, on!: Bool = true): Unit {
+        checkValid();
+        unsafe { qWidgetSetAttribute(ptr, attribute, if (on) {
+            1
+        } else {
+            0
+        }) }
+    }
+
+    /// 按内容自适应尺寸（`resize()` 的反面：先让控件自己算）
+    /// 无边框卡片在 `move()` 到位前必须先得到自身大小，否则定位只能靠猜。
+    public func adjustSize(): Unit {
+        checkValid();
+        unsafe { qWidgetAdjustSize(ptr) }
+    }
+
+    /// 读回控件属性（与 `setAttribute` 配套，可断言属性确实生效）
+    public func testAttribute(attribute: Int32): Bool {
+        checkValid();
+        unsafe { qWidgetTestAttribute(ptr, attribute) == 1 }
     }
 
     /// 获取原生指针
@@ -552,12 +607,45 @@ public class QWidget <: QtWidget {
 // WindowFlags - 窗口标志常量
 // ============================================================
 
+/// Qt::WindowType / Qt::WindowFlags 常量
+///
+/// **取值以 Qt 头文件为准**（`QtCore/qnamespace.h` 的 `enum WindowType` / `WindowFlags`，
+/// 本库对照 Qt 6.9.1 逐个核对）。历史版本里 `WindowStaysOnTopHint` 等 4 个常量写成了自造值，
+/// 与 Qt 不符（`setWindowFlags(WindowFlags.WindowStaysOnTopHint)` 实际请求的是"标题提示"），已修正。
 public class WindowFlags {
-    public static let Window: Int32 = 1
-    public static let Dialog: Int32 = 2
-    public static let FramelessWindowHint: Int32 = 2048
-    public static let WindowStaysOnTopHint: Int32 = 4096
-    public static let WindowMinimizeButtonHint: Int32 = 8
-    public static let WindowMaximizeButtonHint: Int32 = 16
-    public static let WindowCloseButtonHint: Int32 = 32
+    // ---- WindowType ----
+    public static let Widget: Int32 = 0 // 0x00000000（Qt 默认：有父即子控件，无父即窗口）
+    public static let Window: Int32 = 1 // 0x00000001
+    public static let Dialog: Int32 = 2 // 0x00000002
+    public static let Popup: Int32 = 9 // 0x00000008 | Window
+    public static let Tool: Int32 = 10 // Popup | Dialog：小型工具窗，不在任务栏显示
+    public static let ToolTip: Int32 = 12 // Popup | Sheet：提示窗（无边框、不抢焦点）
+
+    // ---- WindowFlags ----
+    public static let FramelessWindowHint: Int32 = 2048 // 0x00000800：无系统边框（无边框卡片必需）
+    public static let WindowTitleHint: Int32 = 4096 // 0x00001000
+    public static let WindowStaysOnTopHint: Int32 = 262144 // 0x00040000：置顶（★ 旧值 4096 是 WindowTitleHint）
+    public static let WindowMinimizeButtonHint: Int32 = 16384 // 0x00004000（★ 旧值 8）
+    public static let WindowMaximizeButtonHint: Int32 = 32768 // 0x00008000（★ 旧值 16）
+    public static let WindowCloseButtonHint: Int32 = 134217728 // 0x08000000（★ 旧值 32）
+    public static let WindowTransparentForInput: Int32 = 524288 // 0x00080000：鼠标穿透
+    public static let WindowDoesNotAcceptFocus: Int32 = 2097152 // 0x00200000：不接受焦点
+}
+
+/// Qt::WidgetAttribute 常量（Qt6 起定义在 `QtCore/qnamespace.h`）
+///
+/// 与 `WindowFlags` 配套：无边框窗口只有再加上 `TranslucentBackground`，
+/// 圆角/阴影之外的区域才会真透明（否则四角会被窗口底色填满）。
+public class WidgetAttribute {
+    public static let TransparentForMouseEvents: Int32 = 51 // WA_TransparentForMouseEvents
+    public static let QuitOnClose: Int32 = 76 // WA_QuitOnClose：该窗口关闭是否参与"最后一个窗口关闭即退出"
+
+    /// WA_StyledBackground：**让 QSS 的 background 真正绘制**
+    ///
+    /// 纯 `QWidget`（非 QLabel/QPushButton 这类"有自己 paintEvent 的标准控件"）不会自动画
+    /// 样式表背景；配合 `WA_TranslucentBackground` 时表现为"窗口在、位置对、但背景全透明"——
+    /// 只剩里面的文字/图标，看着就像"提示没显示"（M5 实测踩到，用 PrintWindow 抓图确认）。
+    public static let StyledBackground: Int32 = 93 // WA_StyledBackground
+    public static let ShowWithoutActivating: Int32 = 98 // WA_ShowWithoutActivating：显示时不抢焦点
+    public static let TranslucentBackground: Int32 = 120 // WA_TranslucentBackground：背景可透明（圆角前提）
 }

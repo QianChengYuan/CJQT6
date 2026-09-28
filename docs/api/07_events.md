@@ -36,7 +36,14 @@ widget.show()
 | `setOnMouseRelease(callback)` | 鼠标释放回调 |
 | `setOnKeyPress(callback)` | 键盘按下回调 |
 | `setOnKeyRelease(callback)` | 键盘释放回调 |
-| `setOnPaint(callback)` | 绘制事件回调 |
+| `setOnPaint(callback)` | 绘制事件回调（`CFunc`，参数 `painterPtr`） |
+| `setOnPaintCapture(callback)` | 绘制事件回调（**可捕获局部变量**，参数 `widgetPtr, painterPtr`） |
+| `repaint()` | 立即重绘（同步调 `paintEvent`；自测无事件循环时用） |
+| `update()` | 请求重绘（异步，等下一轮事件循环） |
+| `setOnWheel(callback)` | 滚轮回调 `(delta, x, y)` |
+| `setOnWheelCapture(callback)` | 滚轮回调（**可捕获局部变量**版） |
+| `sendWheel(delta, x, y)` | 投递合成滚轮事件（自动化测试 / 脚本驱动） |
+| `clearWheelCallback()` | 清除滚轮回调（直连与捕获版一并清除） |
 | `clearMousePressCallback()` | 清除鼠标按下回调 |
 | `clearMouseMoveCallback()` | 清除鼠标移动回调 |
 | `clearMouseReleaseCallback()` | 清除鼠标释放回调 |
@@ -46,6 +53,31 @@ widget.show()
 | `clearAllCallbacks()` | 清除所有回调 |
 | `delete()` | 释放资源 |
 
+### 绘制事件（自绘）
+
+两种注册方式，区别只在"**闭包能否捕获局部变量 / 能否区分是谁在画**"：
+
+| 方法 | 闭包捕获 | 回调参数 | 适用 |
+|------|----------|----------|------|
+| `setOnPaint` | 否（`CFunc`） | `painterPtr` | 单实例自绘（全库共用一个回调） |
+| `setOnPaintCapture` | **是** | `widgetPtr`, `painterPtr` | **多实例各自自绘**（按控件指针分派） |
+
+```cangjie
+let card = QEventWidget()
+card.setOnPaintCapture({_, painterPtr: Int64 =>
+    let p = QPainter.fromPtr(painterPtr)   // 借用 native 的 painter；**不要** close()
+    p.setRenderHint(RenderHint.Antialiasing.value)
+    p.setBrush(QBrush(QColor(240, 249, 235)))
+    p.setPen(QPen(QColor(225, 243, 216)))
+    p.drawRoundedRect(0, 0, card.width() - 1, card.height() - 1, 8.0f32, 8.0f32)
+})
+```
+
+> ⚠️ **半透明顶层窗口下 QSS 不画底板**：`WA_TranslucentBackground` 的窗口里，Qt 不会为纯
+> `QWidget` 绘制 QSS 的 `background`（`WA_StyledBackground` 也不管用）——想画底板只能自绘。
+> 症状很有迷惑性："窗口在、位置对、`isVisible()` 为真，但只剩子控件浮在空中"。
+> 排查利器：Win32 `PrintWindow`（分层窗口用截屏 API 抓不到，`PrintWindow` 走窗口自身渲染路径）。
+
 ### 释放资源
 
 在释放前建议先清空回调，避免回调仍引用已销毁的对象：
@@ -54,6 +86,34 @@ widget.show()
 widget.clearAllCallbacks()
 widget.delete()
 ```
+
+### 滚轮事件
+
+```cangjie
+// CFunc 版：闭包不能捕获局部变量
+widget.setOnWheel({ delta: Int32, x: Int32, y: Int32 =>
+    println("滚轮 delta=${delta} at (${x}, ${y})") // 上滚为正、下滚为负，通常 ±120 的倍数
+})
+
+// 捕获版：闭包可直接捕获局部变量（如当前缩放级别）
+var zoom: Int32 = 3
+widget.setOnWheelCapture({ delta: Int32, x: Int32, y: Int32 =>
+    if (delta > 0) {
+        zoom = zoom + 1
+    } else {
+        zoom = zoom - 1
+    }
+})
+```
+
+**关键语义**：装了滚轮回调即视为"该控件自行处理滚轮"——事件会被 `accept()`，
+**不再冒泡到父级**（Ctrl+滚轮缩放自绘图表需要的正是这个）；未装回调时保持 Qt 默认行为
+（`ignore()` → 由父级处理，例如 `QScrollArea` 滚动）。
+
+`setOnWheelCapture` 的闭包按控件指针登记，控件 `close()` / `clearAllCallbacks()` 时自动注销。
+
+**自动化测试**：`sendWheel(delta, x, y)` 投递一个合成滚轮事件来驱动回调（无需真实鼠标输入），
+用法见 `src/test/events_wheel_test.cj`。
 
 ## 常量辅助类
 

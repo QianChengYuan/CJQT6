@@ -1,6 +1,45 @@
 package cjqt6.network
 
 import cjqt6.core.*
+import std.collection.{HashMap}
+import std.sync.{Mutex}
+
+// ============================================================
+// QNetworkReply finished 的「可捕获闭包」注册表（P1c 捕获路径）
+// ------------------------------------------------------------
+// 背景：CFunc 不能捕获局部变量，`setOnFinished(Int64Callback)` 只能接顶层函数 /
+// 全局状态，于是调用方为了拿到 srcId 之类的上下文，往往不得不自建"指针 → 上下文"全局表。
+//
+// 做法：闭包按 **reply 指针** 登记在本注册表，native 侧只连一个顶层调度器：
+//   信号触发 -> gFinishedDispatcher(replyPtr) -> 查表调用闭包
+// 之所以能用 reply 指针当键（而不是像其它模块那样走 native 的 id 派发），
+// 是因为 `QNetworkReply::finished` 的桥接回调本来就会把 reply 指针传回来。
+// 闭包在 `QNetworkReply.close()` 时统一注销，句柄被丢弃也不会滞留注册表。
+// ============================================================
+
+private var gFinishedHandlers: HashMap<Int64, () -> Unit> = HashMap<Int64, () -> Unit>()
+private let gFinishedLock = Mutex()
+
+// 顶层调度器（CFunc，仅引用全局注册表、不捕获局部变量）
+private let gFinishedDispatcher: Int64Callback = {
+    replyPtr: Int64 =>
+        var cb: ?(() -> Unit) = None
+        synchronized(gFinishedLock) {
+            cb = gFinishedHandlers.get(replyPtr)
+        }
+        // 锁内只取闭包、锁外调用：回调体内再注册/注销时不重入死锁
+        match (cb) {
+            case Some(f) => f()
+            case None => ()
+        }
+}
+
+/// 注销某 reply 的捕获闭包（`close()` 调用，幂等）
+private func unregisterFinishedHandler(replyPtr: Int64): Unit {
+    synchronized(gFinishedLock) {
+        gFinishedHandlers.remove(replyPtr)
+    }
+}
 
 // ============================================================
 // QNetworkRequest / QNetworkReply / QNetworkAccessManager FFI
@@ -207,6 +246,8 @@ public class QNetworkRequest <: QtResource {
 public class QNetworkReply <: QtResource {
     private var ptr: Int64 = 0
     private var closed: Bool = false
+    /// 是否拥有原生对象所有权（`fromPtr` 包装的指针为 false，close() 只标记关闭不删除）
+    private var owned: Bool = true
 
     /// throws: ResourceDisposedException 对象已释放或底层 Qt 对象失效时抛出
     public func checkValid(): Unit {
@@ -221,6 +262,30 @@ public class QNetworkReply <: QtResource {
     internal init(p: Int64) {
         ptr = p
         trackObject(ptr)
+    }
+
+    /// 私有构造函数：owned 决定是否接管原生对象所有权
+    private init(p: Int64, owned: Bool) {
+        this.ptr = p
+        this.owned = owned
+        if (owned) {
+            trackObject(p)
+        }
+    }
+
+    /// 从原生指针包装（**借用**：不接管所有权，`close()` 只标记关闭、不删除底层对象）
+    ///
+    /// 用途：`setOnFinished` 之类的回调只会把 reply 指针传进来，借它把指针还原成可调用对象。
+    /// 该包装与创建该 reply 的对象**共用同一个底层 QNetworkReply**，因此
+    /// **只能由拥有者负责释放**；借用包装 `close()` 既不会 `delete`，也不会从对象存活表注销
+    /// （否则拥有者随后调用 `isValid()` 会误判为失效）。
+    ///
+    /// 借用包装同样要**注册**存活表：reply 的创建/销毁非常频繁，地址极易被复用，
+    /// 不注册的话会撞上陈旧死条目被误判失效（见 reverse_invalidation_test.cj）。
+    public static func fromPtr(p: Int64): QNetworkReply {
+        let r = QNetworkReply(p, false)
+        trackObject(p)
+        r
     }
 
     /// 读取所有响应数据
@@ -311,6 +376,21 @@ public class QNetworkReply <: QtResource {
         unsafe { qNetworkReplyConnectFinished(ptr, callback) }
     }
 
+    /// 请求完成回调（**可捕获局部变量**，P1c 捕获路径）
+    ///
+    /// 与 `setOnFinished(Int64Callback)` 的区别：本方法接受普通闭包，**可以直接捕获局部变量**
+    /// （例如当前请求对应的数据源 id），不必再自建"指针 → 上下文"全局表。
+    /// 闭包**不带参数**：需要 reply 指针时用 `setOnFinished`，或在闭包内用捕获到的
+    /// `QNetworkReply` 对象（`QNetworkReply.fromPtr(replyPtr)` 也能把回调参数还原成对象）。
+    /// 闭包按 reply 指针登记，`close()` 时自动注销。
+    public func setOnFinishedCapture(callback: () -> Unit): Unit {
+        checkValid()
+        synchronized(gFinishedLock) {
+            gFinishedHandlers[ptr] = callback
+        }
+        unsafe { qNetworkReplyConnectFinished(ptr, gFinishedDispatcher) }
+    }
+
     public func getPtr(): Int64 {
         ptr
     }
@@ -326,8 +406,17 @@ public class QNetworkReply <: QtResource {
     }
 
     /// 释放资源（使用deleteLater确保线程安全）
+    ///
+    /// 借用包装（`fromPtr` 创建）只标记自身关闭，不删除底层对象、也不注销对象存活表。
     public func close(): Unit {
         if (!closed && ptr != 0) {
+            if (!owned) {
+                ptr = 0
+                closed = true
+                return
+            }
+            // 拥有者真正释放前，先摘掉本模块登记的捕获闭包，避免注册表滞留
+            unregisterFinishedHandler(ptr)
             if (!isObjectAlive(ptr)) {
                 untrackObject(ptr)
                 ptr = 0

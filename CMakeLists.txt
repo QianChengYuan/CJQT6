@@ -72,6 +72,7 @@ set(CORE_SOURCES
     native/src/core/bridge_thread.cpp
     native/src/core/bridge_itemselection.cpp
     native/src/core/bridge_json.cpp
+    native/src/core/bridge_resource.cpp
     native/src/core/bridge_ui_poster.cpp
 )
 

@@ -93,6 +93,7 @@ chart.createDefaultAxes()
 ```cangjie
 let view = QChartView()
 view.setChart(chart)
+view.setRenderHint(RenderHint.Antialiasing.value)   // 需 import cjqt6.paint.*
 view.resize(640, 480)
 view.show()
 ```
@@ -102,6 +103,9 @@ view.show()
 |------|------|
 | `init()` | 创建图表视图 |
 | `setChart(chart: QChart)` | 设置要显示的图表；设置后 view 接管 chart 所有权 |
+| `setChart(polar: QPolarChart)` | 设置极坐标图；设置后 view 接管 polar 所有权 |
+| `setRenderHint(hint: Int32, enabled!: Bool = true)` | 开启/关闭渲染提示（抗锯齿等）；`hint` 传 `cjqt6.paint` 的 `RenderHint.Xxx.value` |
+| `renderHint(hint: Int32): Bool` | 查询某渲染提示是否已开启 |
 | `show()` | 显示窗口 |
 | `resize(width: Int32, height: Int32)` | 调整窗口大小 |
 | `getPtr(): Int64` / `close()` | 获取指针与释放 |
@@ -119,7 +123,20 @@ series.append(0.0, 10.0)
 series.append(1.0, 15.0)
 series.append(2.0, 20.0)
 println(series.count())  // 3
+
+// 手动建轴时必须绑定（否则折线不绘制）
+let axisX = QValueAxis(); axisX.setRange(0.0, 60.0)
+let axisY = QValueAxis(); axisY.setRange(0.0, 40.0)
+chart.addAxis(axisX, Alignment.Bottom.value)   // chart 接管 axis 所有权
+chart.addAxis(axisY, Alignment.Left.value)
+series.attachAxis(axisX)
+series.attachAxis(axisY)
 ```
+
+> ⚠️ **必须知道的一坑**：`QChart.createDefaultAxes()` **不会按数据算范围** —— Qt 6.9.1 实测
+> （空数据 / 3 点 / 4 点都是 `[0..1]`）。所以"自动坐标轴"只适用于随手演示；真实图表要么手动
+> `addAxis + attachAxis + setRange`，要么在 `createDefaultAxes()` 之后**自己把范围设回去**。
+> 症状很有迷惑性：`series.count() > 0` 但图上一条线都看不到（点全在 0..1 的视野之外）。
 
 **支持方法**:
 | 方法 | 说明 |
@@ -128,7 +145,12 @@ println(series.count())  // 3
 | `append(x: Float64, y: Float64)` | 追加一个数据点 |
 | `setName(name: String)` | 设置序列名称（显示在图例中） |
 | `count(): Int32` | 当前数据点数量 |
+| `attachAxis(axis: QValueAxis)` | **绑定坐标轴**（手动 `chart.addAxis` 后必须调用） |
+| `clear()` | 清空数据点（保留命名与样式，可原地复用） |
+| `setColor(r, g, b)` | 设置折线颜色 |
 | `getPtr(): Int64` / `close()` | 获取指针与释放 |
+
+> `attachAxis` 同样适用于 `QScatterSeries` / `QSplineSeries`。
 
 ---
 
@@ -562,6 +584,7 @@ chart.addAxis(axis, AxisAlignment.bottom)
 | `setLabelFormat(format: String)` | 设置刻度标签格式（如 `"%.0f"`、`"%.2f"`） |
 | `setMin(min: Float64)` | 设置最小值 |
 | `setMax(max: Float64)` | 设置最大值 |
+| `min(): Float64` / `max(): Float64` | **读回**当前轴范围（可断言范围确实设进去了） |
 | `getPtr(): Int64` / `close()` | 获取指针与释放 |
 
 ---

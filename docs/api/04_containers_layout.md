@@ -558,7 +558,7 @@ println(Orientation.fromValue(2))  // Vertical
 | `Horizontal` | 1 | 水平 |
 | `Vertical` | 2 | 垂直 |
 
-### Margins / Point / Size / Rect - 布局几何结构体
+### Margins / Point / PointF / Size / Rect / RectF - 几何值类型
 
 ```cangjie
 let margins = Margins(4, 4, 4, 4)   // 或 Margins(all: 8)
@@ -567,11 +567,32 @@ let size = Size(100, 50)
 let rect = Rect(0, 0, 100, 50)
 println(rect.right())   // x + width
 println(rect.center())  // Point 中心点
+
+// G9：几何运算（值语义，均返回新对象）
+let moved = point.offset(2, -1)                 // Point(12, 19)
+let inner = rect.adjusted(10, 10, -10, -10)     // 四周各收 10（Qt 语义，见下）
+println(rect.contains(Point(50, 25)))           // true
+let flat = rect.toIntArray()                    // [x, y, width, height]
+let f = rect.toRectF()                          // 浮点版
+
+// G9：浮点几何（对应 QPointF / QRectF）
+let pf = PointF(1.5, 2.5)
+let rf = RectF.fromTuple((0.0, 0.0, 595.0, 842.0))   // 接 QPrinter.pageRect(...) 的四元组
+let area = rf.adjusted(48.0, 48.0, -48.0, -48.0)     // 四周各留 48 的版心
 ```
 
 | 类型 | 字段 | 说明 |
 |------|------|------|
 | `Margins` | `left/top/right/bottom: Int32` | 布局边距；`init(all: Int32)` 统一设置 |
-| `Point` | `x/y: Int32` | 点坐标 |
+| `Point` | `x/y: Int32` | 点坐标；含 `offset(dx, dy)`、`toIntArray()`、`==`/`!=`（实现 `Equatable<Point>`） |
+| `PointF` | `x/y: Float64` | 浮点点；含 `offset(dx, dy)`、`toPoint()`（四舍五入）、`==`/`!=` |
 | `Size` | `width/height: Int32` | 尺寸 |
-| `Rect` | `x/y/width/height: Int32` | 矩形；含 `left()/top()/right()/bottom()/center(): Point` |
+| `Rect` | `x/y/width/height: Int32` | 矩形；含 `left()/top()/right()/bottom()/center()`、`adjusted(l,t,r,b)`、`contains(p)`、`toIntArray()`、`toRectF()` |
+| `RectF` | `x/y/width/height: Float64` | 浮点矩形；同上方法 + `toRect()`、`RectF.fromTuple((x,y,w,h))` |
+| `pointsToIntArray(points)` | — | 自由函数：`Array<Point>` → 交错数组 `[x0,y0,x1,y1,...]`（供底层绘制接口使用） |
+
+> **`adjusted` 语义同 Qt `QRect::adjusted`**：四个参数分别**加到左/上/右/下四条边上**
+> （即 `width += r - l`、`height += b - t`）。所以"四周各收 48 的页边距"是
+> `rect.adjusted(48, 48, -48, -48)`，**不是** `adjusted(48, 48, 48, 48)`。
+> 这些是**纯仓颉值类型**：不持有 native 指针、不进对象存活表、没有 `close()`，可自由拷贝。
+

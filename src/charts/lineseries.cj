@@ -19,6 +19,10 @@ foreign func qLineSeriesCount(ptr: Int64): Int32
 
 foreign func qLineSeriesSetColor(ptr: Int64, r: Int32, g: Int32, b: Int32): Unit
 
+// 绑定坐标轴（QXYSeries::attachAxis）。手动创建坐标轴后必须调用，否则序列不绘制。
+// 声明一次即可（同一包内的 QScatterSeries/QSplineSeries 复用它，避免重复声明）。
+foreign func qXYSeriesAttachAxis(ptr: Int64, axisPtr: Int64): Unit
+
 foreign func qLineSeriesSetColorA(ptr: Int64, r: Int32, g: Int32, b: Int32, a: Int32): Unit
 
 foreign func qLineSeriesSetPen(ptr: Int64, penPtr: Int64): Unit
@@ -99,6 +103,21 @@ public class QLineSeries {
     public func setPen(pen: QPen): Unit {
         checkValid()
         unsafe { qLineSeriesSetPen(ptr, pen.getPtr()) }
+    }
+
+    /// 绑定坐标轴（`QXYSeries::attachAxis`）
+    ///
+    /// **手动创建的坐标轴必须绑定**，否则折线不会绘制：
+    /// ```cangjie
+    /// let axisX = QValueAxis(); axisX.setRange(0.0, 60.0)
+    /// chart.addAxis(axisX, Alignment.Bottom.value)
+    /// series.attachAxis(axisX)
+    /// ```
+    /// 注意 `QChart.createDefaultAxes()` 只创建 **0..1** 的默认轴（Qt 6.9.1 实测：它
+    /// **不会**按数据算范围），要"按数据设范围"就得走 addAxis + attachAxis 这条路。
+    public func attachAxis(axis: QValueAxis): Unit {
+        checkValid()
+        unsafe { qXYSeriesAttachAxis(ptr, axis.getPtr()) }
     }
 
     /// 清空全部数据点（保留命名与样式），可原地复用同一序列继续追加

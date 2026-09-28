@@ -2,6 +2,7 @@ package cjqt6.test
 
 import cjqt6.core.*
 import cjqt6.charts.*
+import cjqt6.paint.*
 import std.unittest.*
 
 // =====================================================================
@@ -40,6 +41,23 @@ class QChartTests {
         @Expect(view.getPtr() != 0, true)
         view.close()
         @Expect(view.getPtr(), 0)
+    }
+
+    /// 渲染提示开关（此前 QChartView 完全没有 setRenderHint，图表抗锯齿开不了）
+    @TestCase
+    func testChartViewRenderHint() {
+        let view = QChartView()
+        let hint = RenderHint.Antialiasing.value
+        @Expect(view.renderHint(hint), false) // 新建视图默认未开
+        view.setRenderHint(hint) // enabled 默认 true
+        @Expect(view.renderHint(hint), true)
+        view.setRenderHint(hint, enabled: false)
+        @Expect(view.renderHint(hint), false)
+        // 另一条提示互不影响
+        view.setRenderHint(RenderHint.TextAntialiasing.value)
+        @Expect(view.renderHint(RenderHint.TextAntialiasing.value), true)
+        @Expect(view.renderHint(hint), false)
+        view.close()
     }
 
     @TestCase

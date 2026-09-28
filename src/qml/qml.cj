@@ -1204,6 +1204,8 @@ public class QQmlContext <: QtResource {
         let ctx = QQmlContext()
         ctx.ptr = p
         ctx.owned = false
+        // 借用包装同样要注册存活表：否则地址复用时会被陈旧死条目误判失效（见 reverse_invalidation_test.cj）
+        trackObject(p)
         return ctx
     }
 
@@ -1379,6 +1381,8 @@ public class QQuickItem <: QtResource {
         let item = QQuickItem()
         item.ptr = p
         item.owned = false
+        // 借用包装同样要注册存活表：否则地址复用时会被陈旧死条目误判失效（见 reverse_invalidation_test.cj）
+        trackObject(p)
         return item
     }
 

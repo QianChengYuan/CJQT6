@@ -52,6 +52,18 @@ class PrinterConstantsTests {
         @Expect(ColorMode.grayScale(), 0)
         @Expect(ColorMode.color(), 1)
     }
+
+    /// 页面坐标单位（对齐 QPrinter::Unit，供 pageRect/paperRect 使用）
+    @TestCase
+    func testPrinterUnit() {
+        @Expect(PrinterUnit.millimeter(), 0)
+        @Expect(PrinterUnit.point(), 1)
+        @Expect(PrinterUnit.inch(), 2)
+        @Expect(PrinterUnit.pica(), 3)
+        @Expect(PrinterUnit.didot(), 4)
+        @Expect(PrinterUnit.cicero(), 5)
+        @Expect(PrinterUnit.devicePixel(), 6)
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -128,6 +140,29 @@ class QPrinterTests {
         @Expect(p.pageSize(), PageSize.a4())
         p.setPageSize(PageSize.letter())
         @Expect(p.pageSize(), PageSize.letter())
+        p.delete()
+    }
+
+    /// 可打印区域 / 纸张区域（此前无 pageRect，排版分页只能拿整页像素硬编码页边距）
+    @TestCase
+    @Tag[requires_printer]
+    func testPageRectAndPaperRect() {
+        let p = QPrinter()
+        p.setOutputFormat(OutputFormat.pdfFormat())
+        p.setPageSize(PageSize.a4())
+        p.setOrientation(PageOrientation.portrait())
+
+        let (px, py, pw, ph) = p.pageRect(PrinterUnit.point())
+        let (ax, ay, aw, ah) = p.paperRect(PrinterUnit.point())
+        // A4 点单位约 595 × 842；可打印区域应为正且不大于纸张区域
+        @Expect(pw > 100.0, true)
+        @Expect(ph > 100.0, true)
+        @Expect(pw <= aw, true)
+        @Expect(ph <= ah, true)
+        @Expect(ax >= 0.0, true)
+        @Expect(ay >= 0.0, true)
+        @Expect(px >= ax, true)
+        @Expect(py >= ay, true)
         p.delete()
     }
 

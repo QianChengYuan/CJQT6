@@ -37,6 +37,8 @@ button.setOnClick({ =>
 | `setFlat(flat: Bool)` / `isFlat(): Bool` | 设置/获取扁平样式 |
 | `setAutoRepeat(autoRepeat: Bool)` / `isAutoRepeat(): Bool` | 设置/获取自动重复触发 |
 | `setOnClick(callback: VoidCallback)` / `disconnectClick()` | 点击回调/断开 |
+| `click()` | 以代码触发一次点击（等价用户点击，走完整 `clicked` 链路，便于自动化测试） |
+| `setFixedSize(width: Int32, height: Int32)` | 固定尺寸（由 `QtWidgetCore` 默认实现提供） |
 | `setOnClickCapture(callback: () -> Unit): SignalConnection` | 点击回调（可捕获局部变量） |
 | `setOnPressed(callback: VoidCallback): SignalConnection` / `disconnectPressed()` | 按下回调/断开 |
 | `setOnPressedCapture(callback: () -> Unit): SignalConnection` | 按下回调（可捕获局部变量） |

@@ -47,6 +47,9 @@ cjpm.lock
 # LSP缓存
 .cache/
 
+# 示例无头自测报告（运行期生成：CjDash / CjMonitor）
+examples/*/*_selftest.txt
+
 # CMake构建
 CMakeCache.txt
 CMakeFiles/
@@ -98,9 +101,11 @@ examples/*uic2cj/
 examples/qml/
 
 ui/
-# 例外：CjMonitor 的 UI 是**手写包**（非 scripts/gen-ui.ps1 的生成物），必须入库
+# 例外：CjMonitor / CjDash 的 UI 是**手写包**（非 scripts/gen-ui.ps1 的生成物），必须入库
 !examples/CjMonitor/src/ui/
 !examples/CjMonitor/src/ui/**
+!examples/CjDash/src/ui/
+!examples/CjDash/src/ui/**
 native/src/tools/
 
 # 示例媒体文件（太大）
@@ -165,6 +170,7 @@ examples/**/stderr_*.txt
 # CjMonitor 自测报告与导出的巡检 PDF（运行期生成，见其 README「运行时产物」）
 examples/CjMonitor/cjmonitor*.txt
 examples/CjMonitor/cjmonitor*.pdf
+examples/CjDash/cjdash*.pdf
 
 # AI 助手本地工作目录（团队/自动化/记忆等本机数据，不入库）
 .codebuddy/

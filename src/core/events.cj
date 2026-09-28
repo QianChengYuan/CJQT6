@@ -1,5 +1,8 @@
 package cjqt6.core
 
+import std.collection.HashMap
+import std.sync.Mutex
+
 // ============================================================
 // 事件处理 FFI声明
 // ============================================================
@@ -26,8 +29,22 @@ foreign func qEventWidgetSetOnKeyRelease(ptr: Int64, callback: CFunc<(Int32, Int
 // 绘制事件回调 (painterPtr)
 foreign func qEventWidgetSetOnPaint(ptr: Int64, callback: CFunc<(Int64) -> Unit>): Unit
 
+// 绘制「捕获版」：dispatcher 收到 (widgetPtr, painterPtr)
+foreign func qEventWidgetSetOnPaintCapture(ptr: Int64, dispatcher: CFunc<(Int64, Int64) -> Unit>): Unit
+
+// 滚轮事件回调 (delta, x, y)
+foreign func qEventWidgetSetOnWheel(ptr: Int64, callback: CFunc<(Int32, Int32, Int32) -> Unit>): Unit
+
+// 滚轮「捕获版」回调设置（dispatcher 首参为控件指针，作为闭包表的 key）
+foreign func qEventWidgetSetOnWheelCapture(ptr: Int64, dispatcher: CFunc<(Int64, Int32, Int32, Int32) -> Unit>): Unit
+
 // 回调清理函数
 foreign func qEventWidgetClearPaintCallback(ptr: Int64): Unit
+
+foreign func qEventWidgetClearWheelCallback(ptr: Int64): Unit
+
+// 合成滚轮事件投递（自动化测试 / 脚本驱动用：无真实鼠标输入时驱动滚轮逻辑）
+foreign func qEventWidgetSendWheel(ptr: Int64, delta: Int32, x: Int32, y: Int32): Unit
 
 foreign func qEventWidgetClearMousePressCallback(ptr: Int64): Unit
 
@@ -421,8 +438,49 @@ public class Modifier {
 }
 
 // ============================================================
+// 滚轮「捕获版」回调注册表（缺口 G11）
+// ------------------------------------------------------------
+// CFunc 不能捕获局部变量，因此 setOnWheel(callback: CFunc<...>) 的闭包只能访问全局变量。
+// setOnWheelCapture 接受普通闭包：按控件指针登记在下表，native 侧只保存顶层调度器；
+// 滚轮事件到达时以控件指针为 key 回调调度器，调度器查表调用闭包。
+// 闭包随控件 close() 注销（见 QEventWidget.close），避免对象图滞留。
+// 锁内只取出闭包、锁外调用：回调体内再注册/注销不会重入死锁。
+// ============================================================
+
+private let gWheelHandlers = HashMap<Int64, (Int32, Int32, Int32) -> Unit>()
+private let gWheelHandlersLock = Mutex()
+private let gWheelDispatcher: CFunc<(Int64, Int32, Int32, Int32) -> Unit> = {
+    key: Int64, delta: Int32, x: Int32, y: Int32 =>
+        var cb: ?((Int32, Int32, Int32) -> Unit) = None
+        synchronized(gWheelHandlersLock) {
+            cb = gWheelHandlers.get(key)
+        }
+        match (cb) {
+            case Some(f) => f(delta, x, y)
+            case None => ()
+        }
+}
+
+// ============================================================
 // QEventWidget - 支持事件的Widget
 // ============================================================
+// 绘制「捕获版」注册表：与滚轮捕获版同一套路 —— native 只存一个顶层调度器，
+// 绘制时把**控件指针 + painter 指针**一起回传，调度器按控件指针查表调用闭包。
+// 这是"多实例各自自绘"的前提（`setOnPaint` 的 CFunc 拿不到控件身份，只能全库共用一个回调）。
+private let gPaintHandlers = HashMap<Int64, (Int64, Int64) -> Unit>()
+private let gPaintHandlersLock = Mutex()
+private let gPaintDispatcher: CFunc<(Int64, Int64) -> Unit> = {
+    key: Int64, painterPtr: Int64 =>
+        var cb: ?((Int64, Int64) -> Unit) = None
+        synchronized(gPaintHandlersLock) {
+            cb = gPaintHandlers.get(key)
+        }
+        match (cb) {
+            case Some(f) => f(key, painterPtr)
+            case None => ()
+        }
+}
+
 public class QEventWidget <: QtWidget {
     private let id: Int64
     private var ptr: Int64 = 0
@@ -476,6 +534,13 @@ public class QEventWidget <: QtWidget {
     /// 关闭资源，释放Qt对象（幂等）
     public func close(): Unit {
         if (!closed && ptr != 0) {
+            // 注销本控件名下的滚轮/绘制捕获闭包（无论底层对象是否还活着，都要避免闭包滞留注册表）
+            synchronized(gWheelHandlersLock) {
+                gWheelHandlers.remove(ptr)
+            }
+            synchronized(gPaintHandlersLock) {
+                gPaintHandlers.remove(ptr)
+            }
             if (!isObjectAlive(ptr)) {
                 untrackObject(ptr)
                 ptr = 0
@@ -671,10 +736,94 @@ public class QEventWidget <: QtWidget {
         }
     }
 
+    /// 立即重绘（同步调用 `paintEvent`）
+    ///
+    /// 与 `update()`（异步、排队等事件循环）相对：自测里没有事件循环，只有 `repaint()`
+    /// 才能同步拿到"画过一帧"的结果（配合绘制计数断言）。
+    public func repaint(): Unit {
+        checkValid()
+        unsafe { qWidgetRepaint(ptr) }
+    }
+
+    /// 设置控件/窗口属性（`WidgetAttribute.*`）
+    ///
+    /// `QtWidgetCore` 接口里放不下这个方法（带可选命名参数，仓颉不允许出现在抽象函数里），
+    /// 故各类自带一份；语义与 `QWidget.setAttribute` 完全一致。
+    public func setAttribute(attribute: Int32, on!: Bool = true): Unit {
+        checkValid()
+        unsafe {
+            qWidgetSetAttribute(ptr, attribute, if (on) {
+                1
+            } else {
+                0
+            })
+        }
+    }
+
+    /// 绘制回调（**可捕获局部变量**版）：参数依次为 `widgetPtr`、`painterPtr`
+    ///
+    /// 与 `setOnPaint` 的区别：闭包可以捕获局部变量（例如"这个控件自己的配色/数据"），
+    /// 因而是**多实例自绘**的唯一可行途径 —— `setOnPaint` 的 CFunc 只有一个 painter 指针，
+    /// 无法区分"现在是哪个实例在画"，多个同类控件只能共用一个全局回调（见 G19）。
+    /// 闭包按控件登记，控件 `close()`/被销毁时自动注销。
+    public func setOnPaintCapture(callback: (Int64, Int64) -> Unit): Unit {
+        checkValid()
+        synchronized(gPaintHandlersLock) {
+            gPaintHandlers[ptr] = callback
+        }
+        unsafe { qEventWidgetSetOnPaintCapture(ptr, gPaintDispatcher) }
+    }
+
+    // ========== 滚轮事件 ==========
+
+    /// 滚轮回调（CFunc 版；闭包不能捕获局部变量，需要捕获时用 `setOnWheelCapture`）
+    ///
+    /// 参数依次为：滚轮垂直增量 delta（上滚为正、下滚为负，通常 ±120 的倍数）、事件位置 x、y。
+    ///
+    /// **装了回调即视为该控件自行处理滚轮**：事件会被 accept，不再冒泡到父级滚动区
+    /// （适合 Ctrl+滚轮缩放自绘图表这类场景）；未装回调时保持 Qt 默认行为
+    /// （ignore → 由父级处理，例如 QScrollArea 滚动）。
+    public func setOnWheel(callback: CFunc<(Int32, Int32, Int32) -> Unit>): Unit {
+        unsafe {
+            qEventWidgetSetOnWheel(ptr, callback)
+        }
+    }
+
+    /// 滚轮回调（**可捕获局部变量**版）
+    ///
+    /// 与 `setOnWheel` 的唯一区别是闭包可以捕获局部变量（如当前缩放级别、数据源 id），
+    /// 不必再自建"指针 → 上下文"全局表；两者可同时设置（都会按注册顺序被调用，CFunc 在前）。
+    /// 闭包按控件指针登记，控件 `close()` 时自动注销。
+    ///
+    /// 参数与 `setOnWheel` 相同：delta、x、y。
+    public func setOnWheelCapture(callback: (Int32, Int32, Int32) -> Unit): Unit {
+        checkValid()
+        synchronized(gWheelHandlersLock) {
+            gWheelHandlers[ptr] = callback
+        }
+        unsafe { qEventWidgetSetOnWheelCapture(ptr, gWheelDispatcher) }
+    }
+
+    /// 投递一个合成滚轮事件给本控件（自动化测试 / 脚本驱动用）
+    ///
+    /// 用于在没有真实鼠标输入时驱动滚轮逻辑（如缩放、滚动断言）。
+    /// 走 `QCoreApplication::sendEvent`，与桥接层鼠标钩子合成事件的方式一致。
+    public func sendWheel(delta: Int32, x: Int32, y: Int32): Unit {
+        unsafe { qEventWidgetSendWheel(ptr, delta, x, y) }
+    }
+
     // ========== 清除回调方法 ==========
 
     public func clearPaintCallback(): Unit {
         unsafe { qEventWidgetClearPaintCallback(ptr) }
+    }
+
+    /// 清除滚轮回调（直连与捕获版一并清除）
+    public func clearWheelCallback(): Unit {
+        synchronized(gWheelHandlersLock) {
+            gWheelHandlers.remove(ptr)
+        }
+        unsafe { qEventWidgetClearWheelCallback(ptr) }
     }
 
     public func clearMousePressCallback(): Unit {
@@ -698,6 +847,9 @@ public class QEventWidget <: QtWidget {
     }
 
     public func clearAllCallbacks(): Unit {
+        synchronized(gWheelHandlersLock) {
+            gWheelHandlers.remove(ptr)
+        }
         unsafe { qEventWidgetClearAllCallbacks(ptr) }
     }
 

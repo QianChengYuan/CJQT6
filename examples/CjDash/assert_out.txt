@@ -1,0 +1,80 @@
+========== CjDash 自测（M1 ~ M5） ==========
+模式    : assert（不进事件循环）
+图标目录: C:\CodeTools\cangjie_git\CJQT6\examples\CjDash\icons
+QSS 长度: 3680 (dark) / 3680 (light)
+------------------------------------
+[PASS] 主窗口已创建
+[PASS] 菜单栏已建立
+[PASS] 状态栏已挂载
+[PASS] 左右分栏已装配
+[PASS] 页签数量 = 3 —— 实际 3
+[PASS] 数据源节点数 = 2 —— 实际 2
+[PASS] 页签可切换 —— currentIndex=1
+[PASS] 图标加载成功 —— C:\CodeTools\cangjie_git\CJQT6\examples\CjDash\icons/refresh.svg
+[PASS] 深浅色切换改变 QSS —— 3680 → 3680 字节
+[PASS] 再切一次可回到原主题
+[PASS] 解析正常响应 = 3 条 —— 实际 3
+[PASS] 字段解析正确（含中文单位） —— temperature / 23.500000 / ℃
+[PASS] 非法 JSON → 0 条且不抛异常 —— 实际 0
+[PASS] 缺 metrics 字段 → 0 条 —— 实际 0
+[PASS] 2000 轮解析后 JSON 堆对象零残留 —— before=0 after=0 acc=47000.000000
+[PASS] 自测库打开（建表 + 索引 + 视图）
+[PASS] 事务写入 3 条 —— written=3 count=3
+[PASS] latest(2) 返回 2 条 —— 实际 2
+[PASS] 按数据源计数正确 —— src7=3 src8=0
+[PASS] 历史表已挂载（总行数 > 0） —— total=240
+[PASS] 空关键字 = 全部 —— visible=240/total=240
+[PASS] 过滤 temperature 命中且少于全部 —— visible=80
+[PASS] 忽略大小写 —— lower=80 upper=80
+[PASS] 无匹配 = 0 行 —— visible=0
+[PASS] 压入 2100 条性能数据（单事务） —— written=2100
+[PASS] 过滤 2340 行：40 次耗时 < 4s（平均 < 100ms/次） —— elapsed=1s
+[PASS] 50 轮全链路轮询：JSON 堆对象与存活表均无增长 —— heap 0→0 / alive 43→43
+[PASS] 清空历史（幂等收尾）
+[PASS] 趋势图折线数 ≥ 1 —— series=3 points=9
+[PASS] 折线含采样点（Qt 侧真实计数） —— qtPoints=3 localPoints=9
+[PASS] x 轴范围按数据设置（max > 0） —— x=[0.000000, 1.000000]
+[PASS] y 轴范围按数据设置（跨度 > 0） —— y0=[25.630000, 27.170000]
+[PASS] QChartView 抗锯齿已开启（G4）
+[PASS] 指标卡数量 = 3 —— cards=3
+[PASS] 阈值变色判定正确 —— above=true below=false
+[PASS] 滚轮缩放迷你图窗口（G11 端到端） —— 12 → 10 → 12
+[PASS] 点击命中首张卡片 —— selected=0 boardW=680 boardH=168
+[PASS] PDF 导出返回成功 —— cjdash_report.pdf
+[PASS] PDF 已落盘且非空 —— size=33207 字节
+[PASS] PDF 文件头 = %PDF
+[PASS] PDF 页数 = 3（分页正确） —— pages=3
+[PASS] QML 文件存在 —— C:\CodeTools\cangjie_git\CJQT6\examples\CjDash\qml/Settings.qml
+[PASS] QML 根对象已实例化（加载成功）
+[PASS] QML 引擎已建立 —— engine=2437934993696
+[PASS] QML 页随主题换皮肤文件（深↔浅） —— C:\CodeTools\cangjie_git\CJQT6\examples\CjDash\qml/Settings.qml → C:\CodeTools\cangjie_git\CJQT6\examples\CjDash\qml/SettingsLight.qml → C:\CodeTools\cangjie_git\CJQT6\examples\CjDash\qml/Settings.qml
+[PASS] 换肤后 QML 仍可正常加载
+[PASS] QML 在位时 Widgets 侧仍可操作 —— 已刷新仪表盘与历史表
+[PASS] 关闭 QML 页后主窗仍可用 —— 已释放 QQuickWidget 并再次刷新视图
+[PASS] 提示音可用（缺失则现场生成） —— sounds/alert.wav · 已存在（复用）
+[PASS] 提示音字节数 = 44 + 采样数×2 —— 13274 / 13274
+[PASS] 提示音文件头 = RIFF/WAVE
+[PASS] 越阈跃迁触发告警 —— fired=1
+[PASS] 持续越阈不重复报（去抖） —— fired=1 suppressed=0
+[PASS] 回落阈值下不报 —— fired=1
+[PASS] 冷却窗口内再次越阈被抑制（去重） —— fired=1 suppressed=1
+[PASS] 冷却过后可再次告警 —— fired=2
+[PASS] 告警文案含当前值与阈值 —— 告警：温度 31.5℃ 越过阈值 28.0℃
+[PASS] 提示音已挂载（加载状态随音频环境） —— status=1 ready=false
+[PASS] 轮询初始未运行
+[PASS] 轮询一次即写入采样（走完整取数链路） —— 9 → 12 条
+[PASS] 轮询计数递增 —— ticks=1
+[PASS] 轮询启动且间隔生效 —— interval=300
+[PASS] 轮询可停止
+[PASS] 主题切换广播到图表（每切一次 +1） —— applyCount=3→4
+[PASS] 深浅两套 QSS 内容不同 —— 3680 / 3680 字节
+[PASS] 主屏可用区非空 —— (0,0) 2048x1104
+[PASS] 轻提示已显示
+[PASS] 轻提示窗口在窗口系统层面可见
+[PASS] 轻提示尺寸非零 —— 200x46
+[PASS] 轻提示落在主窗口内（而非屏幕角落） —— toast=(976,24) 200x46 主窗口=(0,0) 1200x760 屏幕=(0,0) 2048x1104
+[PASS] 右上角贴主窗口右边缘（留 24px 外边距） —— toast右=1176 窗口右=1200  与窗口上边距=24
+[PASS] 轻提示为无边框置顶窗 —— flags=264203
+------------------------------------
+PASS=72 FAIL=0
+

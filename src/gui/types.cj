@@ -108,13 +108,59 @@ public struct Margins {
 }
 
 /// 点坐标
-public struct Point {
+public struct Point <: Equatable<Point> {
     public let x: Int32
     public let y: Int32
 
     public init(x: Int32, y: Int32) {
         this.x = x
         this.y = y
+    }
+
+    /// 偏移得到新点（值语义，不改自身）
+    public func offset(dx: Int32, dy: Int32): Point {
+        Point(x + dx, y + dy)
+    }
+
+    /// 转为底层绘制接口使用的交错数组 `[x, y]`
+    public func toIntArray(): Array<Int32> {
+        [x, y]
+    }
+
+    public operator func ==(other: Point): Bool {
+        x == other.x && y == other.y
+    }
+
+    public operator func !=(other: Point): Bool {
+        !(this == other)
+    }
+}
+
+/// 点坐标（浮点版，对应 Qt 的 QPointF）
+public struct PointF <: Equatable<PointF> {
+    public let x: Float64
+    public let y: Float64
+
+    public init(x: Float64, y: Float64) {
+        this.x = x
+        this.y = y
+    }
+
+    public func offset(dx: Float64, dy: Float64): PointF {
+        PointF(x + dx, y + dy)
+    }
+
+    /// 转为整数点（四舍五入）
+    public func toPoint(): Point {
+        Point(Int32(x + 0.5), Int32(y + 0.5))
+    }
+
+    public operator func ==(other: PointF): Bool {
+        x == other.x && y == other.y
+    }
+
+    public operator func !=(other: PointF): Bool {
+        !(this == other)
     }
 }
 
@@ -130,7 +176,7 @@ public struct Size {
 }
 
 /// 矩形区域
-public struct Rect {
+public struct Rect <: Equatable<Rect> {
     public let x: Int32
     public let y: Int32
     public let width: Int32
@@ -158,6 +204,113 @@ public struct Rect {
     public func center(): Point {
         Point(x + width / 2, y + height / 2)
     }
+
+    /// 四边内缩/外扩得到新矩形（值语义）。
+    ///
+    /// **语义同 Qt `QRect::adjusted`**：四个参数分别加到左/上/右/下四条边上
+    /// （即 `width += r - l`、`height += b - t`），所以"四周各收 48 的页边距"写
+    /// `rect.adjusted(48, 48, -48, -48)` —— 这正是 CjMonitor PDF 报告里
+    /// `left=48 / right=548` 硬编码想表达的意思。
+    public func adjusted(l: Int32, t: Int32, r: Int32, b: Int32): Rect {
+        Rect(x + l, y + t, width + r - l, height + b - t)
+    }
+
+    /// 点是否落在矩形内（左上闭、右下开，与 Qt QRect::contains 一致）
+    public func contains(p: Point): Bool {
+        p.x >= x && p.x < x + width && p.y >= y && p.y < y + height
+    }
+
+    /// 转为 `[x, y, width, height]`
+    public func toIntArray(): Array<Int32> {
+        [x, y, width, height]
+    }
+
+    /// 转为浮点矩形
+    public func toRectF(): RectF {
+        RectF(Float64(x), Float64(y), Float64(width), Float64(height))
+    }
+
+    public operator func ==(other: Rect): Bool {
+        x == other.x && y == other.y && width == other.width && height == other.height
+    }
+
+    public operator func !=(other: Rect): Bool {
+        !(this == other)
+    }
+}
+
+/// 矩形区域（浮点版，对应 Qt 的 QRectF）
+public struct RectF <: Equatable<RectF> {
+    public let x: Float64
+    public let y: Float64
+    public let width: Float64
+    public let height: Float64
+
+    public init(x: Float64, y: Float64, width: Float64, height: Float64) {
+        this.x = x
+        this.y = y
+        this.width = width
+        this.height = height
+    }
+
+    public func left(): Float64 {
+        x
+    }
+    public func top(): Float64 {
+        y
+    }
+    public func right(): Float64 {
+        x + width
+    }
+    public func bottom(): Float64 {
+        y + height
+    }
+    public func center(): PointF {
+        PointF(x + width / 2.0, y + height / 2.0)
+    }
+
+    /// 四边内缩/外扩得到新矩形（值语义），参数含义同 `Rect.adjusted`（Qt 语义：加到四条边上）
+    public func adjusted(l: Float64, t: Float64, r: Float64, b: Float64): RectF {
+        RectF(x + l, y + t, width + r - l, height + b - t)
+    }
+
+    public func contains(p: PointF): Bool {
+        p.x >= x && p.x < x + width && p.y >= y && p.y < y + height
+    }
+
+    /// 转为 `[x, y, width, height]`（四舍五入取整）
+    public func toIntArray(): Array<Int32> {
+        [Int32(x + 0.5), Int32(y + 0.5), Int32(width + 0.5), Int32(height + 0.5)]
+    }
+
+    /// 转为整数矩形（四舍五入）
+    public func toRect(): Rect {
+        Rect(Int32(x + 0.5), Int32(y + 0.5), Int32(width + 0.5), Int32(height + 0.5))
+    }
+
+    /// 由四元组构造 —— 便于直接接住 `QPrinter.pageRect(unit)` / `paperRect(unit)` 的返回值
+    public static func fromTuple(t: (Float64, Float64, Float64, Float64)): RectF {
+        let (x, y, w, h) = t
+        RectF(x, y, w, h)
+    }
+
+    public operator func ==(other: RectF): Bool {
+        x == other.x && y == other.y && width == other.width && height == other.height
+    }
+
+    public operator func !=(other: RectF): Bool {
+        !(this == other)
+    }
+}
+
+/// 把点数组摊平成底层绘制接口使用的交错数组 `[x0, y0, x1, y1, ...]`
+public func pointsToIntArray(points: Array<Point>): Array<Int32> {
+    let out = Array<Int32>(points.size * 2, repeat: 0)
+    for (i in 0..points.size) {
+        out[i * 2] = points[i].x
+        out[i * 2 + 1] = points[i].y
+    }
+    out
 }
 
 /// 刻度位置常量（对应 QSlider::TickPosition）

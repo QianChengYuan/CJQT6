@@ -152,6 +152,8 @@ public class QAction <: QtResource {
         this.ptr = ptr
         this.owned = false
         closed = false
+        // 借用包装同样要注册存活表：否则地址复用时会被陈旧死条目误判失效（见 reverse_invalidation_test.cj）
+        trackObject(ptr)
     }
 
     public func setText(text: String): Unit {
@@ -352,6 +354,9 @@ public class QMenu <: QtWidget {
         this.ptr = ptr
         this.ownsPtr = false
         this.closed = false
+        // 借用包装同样要注册存活表：否则地址复用时会被陈旧死条目误判失效（见 reverse_invalidation_test.cj）。
+        // 借用分支的 close() 不会 untrack（整体被 ownsPtr 门控），故不会误删他人条目。
+        trackObject(ptr)
     }
 
     public func addAction(text: String): QAction {
@@ -486,6 +491,9 @@ public class QMenuBar <: QtWidget {
         this.ptr = ptr
         this.ownsPtr = false
         this.closed = false
+        // 借用包装同样要注册存活表：否则地址复用时会被陈旧死条目误判失效（见 reverse_invalidation_test.cj）。
+        // 借用分支的 close() 在 untrack 之前就返回，故不会误删他人条目。
+        trackObject(ptr)
     }
 
     public func addMenu(title: String): QMenu {
@@ -697,6 +705,9 @@ public class QStatusBar <: QtWidget {
         this.ptr = ptr
         this.ownsPtr = false
         this.closed = false
+        // 借用包装同样要注册存活表：否则地址复用时会被陈旧死条目误判失效（见 reverse_invalidation_test.cj）。
+        // 借用分支的 close() 在 untrack 之前就返回，故不会误删他人条目。
+        trackObject(ptr)
     }
 
     public func showMessage(message: String): Unit {

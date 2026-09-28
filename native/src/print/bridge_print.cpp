@@ -9,6 +9,7 @@
 #include <QPainter>
 #include <QPageSize>
 #include <QPageLayout>
+#include <QRectF>
 #include <QTextEdit>
 #include <functional>
 #include <unordered_map>
@@ -187,6 +188,30 @@ int32_t qPrinterHeight(int64_t ptr) {
         return static_cast<int32_t>(printer->height());
     }
     return 0;
+}
+
+// 可打印区域（不含页边距）；out 依次写入 x / y / width / height，单位由 unit 指定
+void qPrinterPageRect(int64_t ptr, int32_t unit, double* out) {
+    QPrinter* printer = reinterpret_cast<QPrinter*>(ptr);
+    if (printer && out) {
+        const QRectF rect = printer->pageRect(static_cast<QPrinter::Unit>(unit));
+        out[0] = rect.x();
+        out[1] = rect.y();
+        out[2] = rect.width();
+        out[3] = rect.height();
+    }
+}
+
+// 纸张区域（含页边距）；out 依次写入 x / y / width / height
+void qPrinterPaperRect(int64_t ptr, int32_t unit, double* out) {
+    QPrinter* printer = reinterpret_cast<QPrinter*>(ptr);
+    if (printer && out) {
+        const QRectF rect = printer->paperRect(static_cast<QPrinter::Unit>(unit));
+        out[0] = rect.x();
+        out[1] = rect.y();
+        out[2] = rect.width();
+        out[3] = rect.height();
+    }
 }
 
 int32_t qPrinterResolution(int64_t ptr) {

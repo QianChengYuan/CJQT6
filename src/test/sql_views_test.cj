@@ -1849,6 +1849,150 @@ class QTableViewTests {
         view.delete()
         model.delete()
     }
+
+    // =================================================================
+    // setModel(Int64) 重载：从原生指针挂载外部模型
+    // （QSqlTableModel / QSortFilterProxyModel 均不属于 QStandardItemModel /
+    //   QAbstractItemModel，此前无法挂载到任何视图上）
+    // =================================================================
+
+    @TestCase
+    func testSetModelFromSqlModelPtr() {
+        let conn = "t_tableview_sql_model"
+        let db = QSqlDatabase.addDatabase(SqlDriver.sqlite(), conn)
+        db.setDatabaseName(":memory:")
+        @Expect(db.open(), true)
+        let q = QSqlQuery(db)
+        @Expect(q.exec("CREATE TABLE m (id INTEGER, name TEXT)"), true)
+        @Expect(q.exec("INSERT INTO m VALUES (1, 'temp')"), true)
+        @Expect(q.exec("INSERT INTO m VALUES (2, 'humi')"), true)
+
+        let model = QSqlTableModel(conn)
+        model.setTable("m")
+        @Expect(model.select(), true)
+        @Expect(model.rowCount(), 2)
+
+        let proxy = QSortFilterProxyModel()
+        proxy.setSourceModel(model.getPtr())
+        @Expect(proxy.rowCount(), 2)
+
+        // 端到端：过滤生效说明代理确实拿到了 SQL 模型的数据
+        proxy.setFilterKeyColumn(1)
+        proxy.setFilterFixedString("temp")
+        @Expect(proxy.rowCount(), 1)
+
+        let view = QTableView()
+        // 此前 setModel 只有 QStandardItemModel / QAbstractItemModel 两个重载，以下两行编译不过
+        view.setModel(model.getPtr())
+        view.setModel(proxy.getPtr())
+        @Expect(view.getPtr() != 0, true)
+
+        view.delete()
+        proxy.delete()
+        model.close()
+        q.close()
+        db.close()
+        QSqlDatabase.removeDatabase(conn)
+    }
+
+    @TestCase
+    func testSetModelFromPtrKeepsTypedOverloads() {
+        // 回归：typed 重载与新重载共存，仍各走各的
+        let view = QTableView()
+        let model = QStandardItemModel(2, 2)
+        view.setModel(model)
+        view.setModel(model.getPtr())
+        @Expect(view.getPtr() != 0, true)
+        view.delete()
+        model.delete()
+    }
+
+    // =================================================================
+    // G13：QSqlTableModel 实现 QtResource（是 QtResource 才能进资源容器/作用域）
+    // =================================================================
+
+    @TestCase
+    func testSqlTableModelAsQtResource() {
+        let conn = "t_sqlmodel_qtresource"
+        let db = QSqlDatabase.addDatabase(SqlDriver.sqlite(), conn)
+        db.setDatabaseName(":memory:")
+        @Expect(db.open(), true)
+        let q = QSqlQuery(db)
+        @Expect(q.exec("CREATE TABLE t (id INTEGER, name TEXT)"), true)
+        @Expect(q.exec("INSERT INTO t VALUES (1, 'a')"), true)
+
+        let model = QSqlTableModel(conn)
+        model.setTable("t")
+        @Expect(model.select(), true)
+        @Expect(model.isValid(), true)
+        @Expect(model.isClosed(), false)
+        @Expect(model.rowCount(), 1)
+
+        model.close()
+        @Expect(model.isClosed(), true)
+        @Expect(model.isValid(), false)
+        model.close() // 幂等
+        @ExpectThrows[ResourceDisposedException](model.checkValid())
+
+        q.close()
+        db.close()
+        QSqlDatabase.removeDatabase(conn)
+    }
+
+    /// 实现 QtResource 后可用 try-with-resources 自动释放
+    @TestCase
+    func testSqlTableModelTryWithResources() {
+        let conn = "t_sqlmodel_try"
+        let db = QSqlDatabase.addDatabase(SqlDriver.sqlite(), conn)
+        db.setDatabaseName(":memory:")
+        @Expect(db.open(), true)
+        let q = QSqlQuery(db)
+        @Expect(q.exec("CREATE TABLE t (id INTEGER)"), true)
+
+        try (m = QSqlTableModel(conn)) {
+            m.setTable("t")
+            @Expect(m.select(), true)
+            @Expect(m.isValid(), true)
+        }
+
+        q.close()
+        db.close()
+        QSqlDatabase.removeDatabase(conn)
+        @Expect(true, true)
+    }
+
+    /// 释放顺序规矩（只做正向断言）：view → proxy → source model → db
+    @TestCase
+    func testReleaseOrderViewProxySourceDb() {
+        let conn = "t_release_order"
+        let db = QSqlDatabase.addDatabase(SqlDriver.sqlite(), conn)
+        db.setDatabaseName(":memory:")
+        @Expect(db.open(), true)
+        let q = QSqlQuery(db)
+        @Expect(q.exec("CREATE TABLE t (id INTEGER)"), true)
+        @Expect(q.exec("INSERT INTO t VALUES (1)"), true)
+
+        let model = QSqlTableModel(conn)
+        model.setTable("t")
+        @Expect(model.select(), true)
+        let proxy = QSortFilterProxyModel()
+        proxy.setSourceModel(model.getPtr())
+        let view = QTableView()
+        view.setModel(proxy.getPtr())
+
+        @Expect(proxy.isValid(), true)
+        @Expect(model.isValid(), true)
+        // 规矩：先解视图 → 再 proxy（会解绑 source）→ 再 source → 最后数据库连接；
+        // 顺序颠倒会让 proxy 持有已释放的 source 指针
+        view.delete()
+        proxy.delete()
+        model.close()
+        @Expect(model.isClosed(), true)
+        q.close()
+        db.close()
+        QSqlDatabase.removeDatabase(conn)
+        @Expect(true, true)
+    }
 }
 
 // =====================================================================

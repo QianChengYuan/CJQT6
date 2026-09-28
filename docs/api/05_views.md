@@ -124,6 +124,7 @@ table.show()
 | `init()` | 创建表格视图 |
 | `setModel(model: QStandardItemModel)` | 绑定标准项模型 |
 | `setModel(model: QAbstractItemModel)` | 绑定回调式自定义模型（P1：可配合 `notifyDataChanged`/`notifyLayoutChanged` 做实时局部刷新） |
+| `setModel(modelPtr: Int64)` | 从原生指针挂载任意模型（`QSqlTableModel` / `QSortFilterProxyModel` / 自定义模型等）。视图只引用不持有：模型生命周期由调用方保证并自行 `close()` |
 | `setColumnWidth(col: Int32, width: Int32)` / `setRowHeight(row: Int32, height: Int32)` | 设置列宽/行高 |
 | `setShowGrid(show: Bool)` / `isShowGrid(): Bool` | 设置/获取是否显示网格 |
 | `setGridStyle(style: Int32)` / `gridStyle(): Int32` | 设置/获取网格线样式 |
@@ -265,6 +266,7 @@ listView.show()
 |------|------|
 | `init()` | 创建列表视图 |
 | `setModel(model: QStandardItemModel)` | 绑定数据模型 |
+| `setModel(modelPtr: Int64)` | 从原生指针挂载任意模型；视图只引用不持有，模型由调用方释放 |
 | `setSelectionMode(mode: Int32)` / `selectionMode(): Int32` | 设置/获取选择模式 |
 | `setEditTriggers(triggers: Int32)` / `editTriggers(): Int32` | 设置/获取编辑触发方式 |
 | `setViewMode(mode: Int32)` / `viewMode(): Int32` | 设置/获取视图模式（列表/图标） |
@@ -402,6 +404,7 @@ treeView.show()
 |------|------|
 | `init()` | 创建树形视图 |
 | `setModel(model: QStandardItemModel)` | 绑定数据模型 |
+| `setModel(modelPtr: Int64)` | 从原生指针挂载任意模型；视图只引用不持有，模型由调用方释放 |
 | `expandAll()` / `collapseAll()` | 展开/折叠全部 |
 | `expand(index: QModelIndex)` / `collapse(index: QModelIndex)` / `isExpanded(index: QModelIndex): Bool` | 展开/折叠/查询指定索引 |
 | `setSelectionMode(mode: Int32)` | 设置选择模式 |

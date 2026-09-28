@@ -167,6 +167,19 @@ public class QTableView <: QtWidget {
         }
     }
 
+    /// 从原生指针挂载任意模型（QSqlTableModel / QSortFilterProxyModel / 自定义模型等）
+    ///
+    /// 视图只引用模型、**不接管所有权**：调用方须保证模型生命周期覆盖视图使用期，
+    /// 并在不再需要时自行 `close()`。
+    /// 此前 `setModel` 只接受 `QStandardItemModel` / `QAbstractItemModel` 对象，
+    /// 而 SQL 模型与代理模型均不属于这两者，导致它们无法挂载到视图上。
+    public func setModel(modelPtr: Int64): Unit {
+        checkValid()
+        unsafe {
+            qTableViewSetModel(ptr, modelPtr)
+        }
+    }
+
     /// 设置自绘委托（QStyledItemDelegate，自定义单元格绘制/尺寸）
     public func setItemDelegate(delegate: QStyledItemDelegate): Unit {
         checkValid()

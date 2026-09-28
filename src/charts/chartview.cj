@@ -12,6 +12,10 @@ foreign func qChartViewDelete(ptr: Int64): Unit
 
 foreign func qChartViewSetChart(ptr: Int64, chartPtr: Int64): Unit
 
+foreign func qChartViewSetRenderHint(ptr: Int64, hint: Int32, enabled: Int32): Unit
+
+foreign func qChartViewRenderHint(ptr: Int64, hint: Int32): Int32
+
 // widget 基类方法（foreign func 默认包私有，跨包需重新声明，链接同一符号）
 foreign func qWidgetShow(ptr: Int64): Unit
 
@@ -60,6 +64,25 @@ public class QChartView {
     public func setChart(polar: QPolarChart): Unit {
         checkValid()
         unsafe { qChartViewSetChart(ptr, polar.getPtr()) }
+    }
+
+    /// 开启/关闭渲染提示（抗锯齿等）
+    ///
+    /// `hint` 传 `RenderHint.Xxx.value`（见 `cjqt6.paint`），如
+    /// `view.setRenderHint(RenderHint.Antialiasing.value)` 开启抗锯齿。
+    public func setRenderHint(hint: Int32, enabled!: Bool = true): Unit {
+        checkValid()
+        unsafe { qChartViewSetRenderHint(ptr, hint, if (enabled) {
+            1
+        } else {
+            0
+        }) }
+    }
+
+    /// 查询某渲染提示是否已开启
+    public func renderHint(hint: Int32): Bool {
+        checkValid()
+        unsafe { qChartViewRenderHint(ptr, hint) != 0 }
     }
 
     /// 显示窗口

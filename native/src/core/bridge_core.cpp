@@ -167,6 +167,13 @@ int32_t qIsObjectAlive(int64_t ptr) {
     return it->second.alive ? 1 : 0;
 }
 
+// 存活表条目数（测试用定量探针）：正常 create/close 成对时不应无界增长。
+// 注意统计的是"条目数"（含已标记失效但尚未注销的条目），用于断言无泄漏式增长。
+int32_t qAliveObjectCount() {
+    AliveSpinLock lock;
+    return static_cast<int32_t>(g_aliveObjs.size());
+}
+
 // ============================================================
 // QApplication 桥接函数
 // ============================================================
@@ -1414,6 +1421,37 @@ void qWidgetSetWindowFlags(int64_t ptr, int32_t flags) {
     }
 }
 
+// ---- 窗口属性 / 自适应尺寸 / 标志读取（无边框轻提示卡片需要）----
+// 注：Qt6 起 Qt::WidgetAttribute 定义在 QtCore/qnamespace.h（如 120 = WA_TranslucentBackground、
+// 98 = WA_ShowWithoutActivating），仓颉侧以整数常量传入。
+void qWidgetSetAttribute(int64_t ptr, int32_t attribute, int32_t on) {
+    QWidget* widget = reinterpret_cast<QWidget*>(ptr);
+    if (widget) {
+        widget->setAttribute(static_cast<Qt::WidgetAttribute>(attribute), on != 0);
+    }
+}
+
+// 按内容自适应尺寸：无边框卡片在"移动到目标位置"之前必须先知道自身大小
+void qWidgetAdjustSize(int64_t ptr) {
+    QWidget* widget = reinterpret_cast<QWidget*>(ptr);
+    if (widget) {
+        widget->adjustSize();
+    }
+}
+
+// 读回窗口标志（自测可断言"确实设成了无边框 / 置顶"，也便于排查窗口行为）
+int32_t qWidgetWindowFlags(int64_t ptr) {
+    QWidget* widget = reinterpret_cast<QWidget*>(ptr);
+    return widget ? static_cast<int32_t>(static_cast<int>(widget->windowFlags())) : 0;
+}
+
+// 读回控件属性（`setAttribute` 的配套读接口：如断言 WA_QuitOnClose / WA_TranslucentBackground 生效）
+int32_t qWidgetTestAttribute(int64_t ptr, int32_t attribute) {
+    QWidget* widget = reinterpret_cast<QWidget*>(ptr);
+    if (!widget) return 0;
+    return widget->testAttribute(static_cast<Qt::WidgetAttribute>(attribute)) ? 1 : 0;
+}
+
 // 焦点相关桥接：仓颉侧点击回调里主动 setFocus 作为 ClickFocus 链路断开的兜底
 // 注：qWidgetSetFocus 已在 bridge_ext_apicomplete.cpp 中定义，此处不重复
 void qWidgetSetFocusPolicy(int64_t ptr, int32_t policy) {
@@ -1760,6 +1798,29 @@ int32_t qScreenPrimaryHeight() {
 double qScreenPrimaryRefreshRate() {
     QScreen* screen = QGuiApplication::primaryScreen();
     return screen ? screen->refreshRate() : 0.0;
+}
+
+// ---- 主屏"可用区域"（排除任务栏 / Dock）----
+// 无边框轻提示做九宫格定位时必须用可用区域，否则贴底的提示会被任务栏压住。
+// 注意 screen->size() 是整屏尺寸，availableGeometry() 才是工作区（两者在 Windows 上不同）。
+int32_t qScreenPrimaryAvailableX() {
+    QScreen* screen = QGuiApplication::primaryScreen();
+    return screen ? screen->availableGeometry().x() : 0;
+}
+
+int32_t qScreenPrimaryAvailableY() {
+    QScreen* screen = QGuiApplication::primaryScreen();
+    return screen ? screen->availableGeometry().y() : 0;
+}
+
+int32_t qScreenPrimaryAvailableWidth() {
+    QScreen* screen = QGuiApplication::primaryScreen();
+    return screen ? screen->availableGeometry().width() : 0;
+}
+
+int32_t qScreenPrimaryAvailableHeight() {
+    QScreen* screen = QGuiApplication::primaryScreen();
+    return screen ? screen->availableGeometry().height() : 0;
 }
 
 // ============================================================

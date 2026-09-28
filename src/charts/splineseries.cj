@@ -67,6 +67,12 @@ public class QSplineSeries {
         }
     }
 
+    /// 绑定坐标轴（手动 `chart.addAxis` 后必须调用，否则曲线不绘制）
+    public func attachAxis(axis: QValueAxis): Unit {
+        checkValid()
+        unsafe { qXYSeriesAttachAxis(ptr, axis.getPtr()) }
+    }
+
     /// 当前数据点数量
     public func count(): Int32 {
         checkValid()

@@ -6,9 +6,11 @@
 #include <QWidget>
 #include <QMouseEvent>
 #include <QKeyEvent>
+#include <QWheelEvent>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QApplication>
+#include <QCoreApplication>
 #include <functional>
 #include <unordered_map>
 #include <mutex>
@@ -86,6 +88,18 @@ static std::unordered_map<int64_t, std::function<void(int32_t, int32_t, int32_t)
 static std::unordered_map<int64_t, std::function<void(int32_t, int32_t, int32_t)>> g_keyPressCallbacks;
 static std::unordered_map<int64_t, std::function<void(int32_t, int32_t, int32_t)>> g_keyReleaseCallbacks;
 static std::unordered_map<int64_t, std::function<void(int64_t)>> g_paintCallbacks;
+
+// 绘制「捕获版」回调：仓颉侧闭包需要捕获局部变量（如组件自己的配色），而 CFunc 不能捕获，
+// 故由仓颉侧维护「控件 id -> 可捕获闭包」表，native 只存顶层调度器；
+// 绘制时把**控件 id** 作为 key 回传（注意不是 QPainter 指针：多实例自绘时靠它区分是谁在画）。
+static std::unordered_map<int64_t, void (*)(int64_t, int64_t)> g_paintCaptureCallbacks;
+
+static std::unordered_map<int64_t, std::function<void(int32_t, int32_t, int32_t)>> g_wheelCallbacks;
+
+// 滚轮「捕获版」回调：仓颉侧闭包不能捕获局部变量（CFunc 限制），故由仓颉侧维护
+// 「控件指针 -> 可捕获闭包」表，native 侧只存一个顶层调度器；事件到达时把控件指针
+// 作为 key 一并回传给调度器（与 network 的 setOnFinishedCapture 同思路）。
+static std::unordered_map<int64_t, void (*)(int64_t, int32_t, int32_t, int32_t)> g_wheelCaptureCallbacks;
 
 // 全局widget映射
 static std::unordered_map<int64_t, QWidget*> g_eventWidgets;
@@ -200,17 +214,67 @@ protected:
         QWidget::keyReleaseEvent(event);
     }
     
+    void wheelEvent(QWheelEvent* event) override {
+        std::function<void(int32_t, int32_t, int32_t)> cb;
+        void (*captureCb)(int64_t, int32_t, int32_t, int32_t) = nullptr;
+        {
+            CSLockGuard lk(g_eventsMutex);
+            auto it = g_wheelCallbacks.find(m_id);
+            if (it != g_wheelCallbacks.end()) cb = it->second;
+            auto cit = g_wheelCaptureCallbacks.find(m_id);
+            if (cit != g_wheelCaptureCallbacks.end()) captureCb = cit->second;
+        }
+        // 未装任何回调：保持 Qt 默认行为（ignore → 由父级/上层继续处理，如 QScrollArea 滚动）
+        if (!cb && !captureCb) {
+            QWidget::wheelEvent(event);
+            return;
+        }
+        const int32_t delta = event->angleDelta().y();
+        const int32_t x = static_cast<int32_t>(event->position().x());
+        const int32_t y = static_cast<int32_t>(event->position().y());
+        if (cb) {
+            try {
+                cb(delta, x, y);
+            } catch (...) {
+                qWarning("cjqt6: wheel 事件回调抛出异常，已吞掉（widget id=%lld）", static_cast<long long>(m_id));
+            }
+        }
+        if (captureCb) {
+            try {
+                // 传**真实指针**：仓颉侧 `QEventWidget.ptr` 存的就是这个（`setOnWheelCapture`
+                // 按 ptr 登记闭包），两边必须一致，否则查表 miss、回调静默不触发。
+                captureCb(reinterpret_cast<int64_t>(this), delta, x, y);
+            } catch (...) {
+                qWarning("cjqt6: wheel 捕获回调抛出异常，已吞掉（widget id=%lld）", static_cast<long long>(m_id));
+            }
+        }
+        // 装了回调即视为该控件自行处理滚轮：accept 以阻断继续向父级冒泡
+        // （桥接层的滚轮分发沿 parentWidget 链逐级 sendEvent，直到某级 accept）。
+        // 注意不能在这里再调 QWidget::wheelEvent —— 它会 ignore() 撤销上面的 accept。
+        event->accept();
+    }
+
     void paintEvent(QPaintEvent* event) override {
         std::function<void(int64_t)> cb;
+        void (*captureCb)(int64_t, int64_t) = nullptr;
         {
             CSLockGuard lk(g_eventsMutex);
             auto it = g_paintCallbacks.find(m_id);
             if (it != g_paintCallbacks.end()) cb = it->second;
+            auto cit = g_paintCaptureCallbacks.find(m_id);
+            if (cit != g_paintCaptureCallbacks.end()) captureCb = cit->second;
         }
-        if (cb) {
+        if (cb || captureCb) {
             try {
                 QPainter painter(this);
-                cb(reinterpret_cast<int64_t>(&painter));
+                if (cb) {
+                    cb(reinterpret_cast<int64_t>(&painter));
+                }
+                if (captureCb) {
+                    // 传**控件真实指针**（与滚轮捕获版一致，也与仓颉侧按 ptr 登记的表对应）：
+                    // 多实例自绘时靠它区分"现在是哪个控件在画"
+                    captureCb(reinterpret_cast<int64_t>(this), reinterpret_cast<int64_t>(&painter));
+                }
             } catch (...) {
                 qWarning("cjqt6: paint 事件回调抛出异常，已吞掉（widget id=%lld）", static_cast<long long>(m_id));
             }
@@ -266,6 +330,9 @@ void qEventWidgetDelete(int64_t ptr) {
         g_keyPressCallbacks.erase(widget->id());
         g_keyReleaseCallbacks.erase(widget->id());
         g_paintCallbacks.erase(widget->id());
+        g_paintCaptureCallbacks.erase(widget->id());
+        g_wheelCallbacks.erase(widget->id());
+        g_wheelCaptureCallbacks.erase(widget->id());
         // 持锁 delete：~EventWidget 内可重入加锁 erase g_eventWidgets，安全
         cjqt6SafeDelete(widget);
     }
@@ -331,12 +398,63 @@ void qEventWidgetSetOnPaint(int64_t ptr, void (*callback)(int64_t)) {
     }
 }
 
+// 绘制「捕获版」：dispatcher 收到 (widgetId, painterPtr)，仓颉侧按 widgetId 找到自己的闭包
+void qEventWidgetSetOnPaintCapture(int64_t ptr, void (*dispatcher)(int64_t, int64_t)) {
+    EventWidget* widget = resolveEventWidget(ptr);
+    if (widget) {
+        CSLockGuard lk(g_eventsMutex);
+        g_paintCaptureCallbacks[widget->id()] = dispatcher;
+    }
+}
+
 void qEventWidgetClearPaintCallback(int64_t ptr) {
     EventWidget* widget = resolveEventWidget(ptr);
     if (widget) {
         CSLockGuard lk(g_eventsMutex);
         g_paintCallbacks.erase(widget->id());
+        g_paintCaptureCallbacks.erase(widget->id());
     }
+}
+
+// ============================================================
+// 滚轮事件回调设置
+// ============================================================
+
+void qEventWidgetSetOnWheel(int64_t ptr, void (*callback)(int32_t, int32_t, int32_t)) {
+    EventWidget* widget = resolveEventWidget(ptr);
+    if (widget) {
+        CSLockGuard lk(g_eventsMutex);
+        g_wheelCallbacks[widget->id()] = callback;
+    }
+}
+
+void qEventWidgetSetOnWheelCapture(int64_t ptr, void (*dispatcher)(int64_t, int32_t, int32_t, int32_t)) {
+    EventWidget* widget = resolveEventWidget(ptr);
+    if (widget) {
+        CSLockGuard lk(g_eventsMutex);
+        g_wheelCaptureCallbacks[widget->id()] = dispatcher;
+    }
+}
+
+void qEventWidgetClearWheelCallback(int64_t ptr) {
+    EventWidget* widget = resolveEventWidget(ptr);
+    if (widget) {
+        CSLockGuard lk(g_eventsMutex);
+        g_wheelCallbacks.erase(widget->id());
+        g_wheelCaptureCallbacks.erase(widget->id());
+    }
+}
+
+// 合成滚轮事件投递给控件（自动化测试 / 脚本驱动用：无真实鼠标输入时驱动滚轮逻辑）。
+// 与桥接层鼠标钩子中合成 QMouseEvent 的做法一致，走 QCoreApplication::sendEvent。
+void qEventWidgetSendWheel(int64_t ptr, int32_t delta, int32_t x, int32_t y) {
+    EventWidget* widget = resolveEventWidget(ptr);
+    if (!widget) return;
+    QPointF localPos(static_cast<qreal>(x), static_cast<qreal>(y));
+    QPointF globalPos(widget->mapToGlobal(QPoint(x, y)));
+    QWheelEvent we(localPos, globalPos, QPoint(0, 0), QPoint(0, delta),
+                   Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+    QCoreApplication::sendEvent(widget, &we);
 }
 
 void qEventWidgetClearMousePressCallback(int64_t ptr) {
@@ -389,6 +507,9 @@ void qEventWidgetClearAllCallbacks(int64_t ptr) {
         g_keyPressCallbacks.erase(widget->id());
         g_keyReleaseCallbacks.erase(widget->id());
         g_paintCallbacks.erase(widget->id());
+        g_paintCaptureCallbacks.erase(widget->id());
+        g_wheelCallbacks.erase(widget->id());
+        g_wheelCaptureCallbacks.erase(widget->id());
     }
 }
 

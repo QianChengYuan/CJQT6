@@ -1241,8 +1241,14 @@ public class QSplitter <: QtWidget {
     }
 
     // 内部构造函数，用于静态工厂方法
+    //
+    // 注意：**任何从指针创建 QObject 包装的路径都必须注册存活表**（trackObject）。
+    // 存活表按原生地址索引，"未注册 ⇒ 视为存活"的规则会被"地址复用 + 陈旧死条目"推翻：
+    // 若此处不注册，新建的分割器若恰好落在某个已销毁对象曾占用的地址上，
+    // isValid()/checkValid() 会把它误判为已失效（见 src/test/reverse_invalidation_test.cj）。
     private init(ptr: Int64, _: Bool) {
         this.ptr = ptr
+        trackObject(ptr)
     }
 
     public func addWidget(widgetPtr: Int64): Unit {

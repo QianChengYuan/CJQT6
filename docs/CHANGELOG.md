@@ -11,6 +11,123 @@
 
 ### 变更
 
+- **修复"轻提示不显示 / 要先用鼠标点一下应用窗口才出现"（半透明分层窗口的合成限制）+ 退出收尾**：
+  - **现象与定位**：`InlineToast`（窗口内子控件卡片，**非**分层窗口）在任何情况下都正常；而所有
+    **半透明（`WA_TranslucentBackground`）顶层窗口**在部分机器上"**只有应用处于前台时才被合成**"。
+    纯 C++ 同构探针对照（A/B/E/F + ①②③④ 变体，逐项对齐仓颉写法）证明：启动时创建的浮层可见；
+    **应用失去前台之后再 `show()` 的浮层不可见**；此时**用鼠标点一下应用窗口**（回到前台）立刻显形。
+    （这也解释了"窗口在、坐标对、`isVisible()` 为真，屏幕上却没有"这一系列现象。）
+  - **库侧修法**：新增 `Toast.setOpaqueCard(true)`（**兼容模式**）—— 卡片窗口不再设
+    `WA_TranslucentBackground`，改用普通窗口 + 铺满窗口的 `QLabel`（QSS 圆角）承载底板，
+    任何情况下都能显示；代价只有圆角退化为直角、四角不再透明。
+  - **顺带三项加固**：① 底板改由子 `QLabel` 承载（与文字走同一条绘制路径，避免"只剩图标文字、没有底板"）；
+    ② 尺寸/位置改到 `show()` **之前**算好（与已验证可见的 C++ 探针同序）；③ `show()` 后按
+    60ms / 300ms / 1s 补三拍「轻推 1px（`move`）+ 对齐底板 + 重绘」。
+  - **退出收尾（真问题）**：卡片是**无父顶层窗口**且 `QuitOnClose=false` —— 不随主窗口关闭消失，
+    也不会让进程退出（表现为"关掉窗口进程还在，只能手动结束"）。示例与文档补上标准做法：
+    `window.setOnCloseCapture({=> Toast.clear(); InlineToast.clear(); QApp.quit()})`。
+  - **验证**：`ToastCardTests` 10/10、`InlineToastTests` 11/11 通过；`examples/toast_demo` 提供
+    `TOASTDEMO_OPAQUE=1`（兼容模式）与 `TOASTDEMO_FLOATVARIANTS=1`（①~⑥ 浮层变体排障）两个开关。
+
+- **新增 `InlineToast`（窗口内轻提示：锚点窗口的子控件卡片）+ `examples/toast_demo`**：
+  - **背景**：`Toast` 是**独立无边框半透明顶层窗口**，显示要经过窗口管理器合成。实测在部分环境（用户反馈：`cjpm run` 点按钮无提示；同一环境里"窗口内浮层"却稳定可见）出现「窗口创建成功、位置正确、`isVisible()` 为真，**屏幕上就是不显示**」，表现为"点了按钮没有任何提示"。用 Win32 枚举/`PrintWindow` + demo 状态面板逐项排除后确认与 Qt 版本混用无关（加载的就是 `target/release/bin` 的 6.9.1），而是**该窗口类型在某些桌面上不被合成上屏**。
+  - **库侧新增 `cjqt6.richwidgets.InlineToast`**：卡片做成**锚点窗口的子控件**（`QLabel` + QSS 圆角，走普通控件绘制路径），只要锚点窗口能显示就一定看得见；API 与 `Toast` 同形（四类型静态入口 + `ToastPosition` 九宫格 + `show/close`），另提供 `showOn(anchor, …)` 显式锚点入口、`setDefaultAnchor/setDefaultPosition` 默认锚点、`reposition()`（锚点窗口移动/缩放后重摆）、`latestInstance()/clear()`（自测与清理）。未设锚点时静态入口**不静默失败**，向 `stderr` 打印修法。
+  - **尺寸不用 `adjustSize()` 而用 `QFontMetrics` 精确算**（文本宽 + 内边距，并按 `INLINE_MAX_WIDTH=420` 与"锚点宽 − 2×16"双重夹紧，放不下才换行加高）：QSS 的 padding/border 要等控件真正 `show()`、样式 polish 完成后才参与尺寸计算，当场 `adjustSize()` 会算小 → 按右边界定位后卡片又被撑大 → **右侧被窗口裁掉**（demo 与库实现均实测踩到，已写成回归用例）。
+  - **测试**：`src/test/inline_toast_test.cj`（10 条）覆盖"卡片确实是锚点子控件（`findChild` 按 objectName 命中）""九宫格九种位置均不越出窗口""长文案夹宽后右边界仍在窗口内""窄窗口收缩""窗口缩放后 `reposition()`""静态入口有/无默认锚点两条分支""非 GUI 线程 `show()` 抛 `GuiThreadViolationException`（`@ExpectThrows`）"。
+  - **示例**：`examples/toast_demo`（点按钮弹卡片 + 300ms 状态面板显示"可见/坐标/尺寸/自绘次数"+ `TOASTDEMO_AUTO=1` 三拍循环：定时器弹 / 模拟点按钮 / 窗口内浮层），用于把"轻提示看不见"从业务工程里隔离出来判因；`scripts/dump-window-frames.ps1` 同步支持 `-Hwnd` / `-All` 指定抓图。
+  - 顺带：`README`/`docs/api/21_richwidgets.md`/`SKILL.md` 同步；示例工程避坑注释两处（QSS padding 的尺寸时序、`QBoxLayout` 子项固定尺寸时剩余空间被摊进间距 → 行末需 `addStretch()`）。
+
+- **修复 `Toast` 卡片背景不绘制（"轻提示看不见"的真正根因）+ 补自绘能力**：
+  - **现象与定位**：轻提示窗口存在、位置正确（Win32 枚举可见 `Qt...QToolWindowTool...` 253×62 落在主窗口右上角 24px 处）、Qt 侧 `isVisible()` 为真，**但屏幕上只剩图标和文字浮在空中**。用 Win32 `PrintWindow`（走窗口自身渲染路径，不受分层窗口/合成影响）抓图后确认：**卡片底板完全没有被绘制**（中心像素全透明）。
+  - **真因（Qt 6.9.1 实测，独立 C++ 探针四种写法对比）**：`WA_TranslucentBackground` 下 Qt **不会**为纯 `QWidget` 绘制 QSS 的 `background`（加不加 `WA_StyledBackground` 都一样：`grab()` 出来中心是 `0x00000000`）；"不透明 + QSS"能画但圆角变直角；**只有"自绘 paintEvent + 半透明"能同时拿到圆角与真透明**。
+  - **库侧补齐（3 项）**：
+    1. **`QEventWidget.setOnPaintCapture(callback: (widgetPtr, painterPtr) -> Unit)`** —— 绘制回调的**可捕获版**（native 新增 `qEventWidgetSetOnPaintCapture` + `g_paintCaptureCallbacks` 表，析构/清理路径同步擦除）。此前只有 CFunc 版 `setOnPaint`（拿不到控件身份、不能捕获），多实例自绘只能共用一个全局回调（G19）；有了它，每个组件实例都能画自己的样子。
+    2. **`QtWidgetCore` 下沉窗口/定位/属性/布局能力**：`move` / `show` / `hide` / `adjustSize` / `setWindowFlags` / `windowFlags` / `testAttribute` / `setLayout`（`setAttribute` 因"抽象函数不能带可选命名参数"改由 `QWidget`、`QEventWidget` 各自提供）；`QEventWidget` 另补 `repaint()`（同步重绘，自测无事件循环时才能拿到"画过一帧"的证据）。
+    3. `WidgetAttribute.StyledBackground = 93` 常量（并注明：半透明窗口下它并不足以让纯 QWidget 画出 QSS 背景）。
+  - **`Toast` 重做底板**：卡片从 `QWidget` 换成 `QEventWidget`，用 `setOnPaintCapture` **自绘圆角矩形 + 1px 描边**（颜色改存 `Rgb` 三元组，`QColor` 喂画笔、`rgb(r,g,b)` 喂子控件 QSS，一份数据两处用）；`show()` 后立即 `repaint()` + `update()` 各一次，不赌 expose 时序；子控件（QLabel/QPushButton）继续走 QSS。新增 `paintCount()` / `repaint()` / 静态 `latestInstance()` 便于自测取证。
+  - **可验证性**：库侧新增"半透明属性在位 + `latestInstance().paintCount()`"用例（`assert`/`run` 无事件循环时不断言绘制）；`examples/CjDash` 新增 **`CJDASH_SELFTEST=visual` 视觉自检**（真实事件循环下走"浅色主题 → 设置页 → 仪表盘 + 轻提示"并落盘 `cjdash_visual_selftest.txt`：自绘次数、窗口可见、尺寸、落在主窗口右上角）。**实测**：`PrintWindow` 抓到的卡片中心像素 `#f0f9eb`、非空像素 3934/3906（整卡铺满）；`visual` 模式带外部抓图时 `paints=2`。
+  - **顺带修掉**：`QTimer`/事件相关无；`setOnWheelCapture` 的 key 语义在排查中被复核（native 传的是控件真实指针，仓颉侧登记的也是真实指针，一致 —— 未改动，仅补注释说明"两边必须同用指针"）。
+
+- **修复 `examples/CjDash` 的四个问题（含 3 处库侧补齐）**：
+  - **① 折线图不显示折线（真因：`createDefaultAxes()` 不按数据算范围）**：Qt 6.9.1 实测探针（`native/probe_toast` 同款手法）证明 `QChart.createDefaultAxes()` 建出来的轴**恒为 0..1**——即使 series 里已有数据。此前 CjDash 自测只断言"本地计数 > 0"，Qt 侧为空也照样"通过"，于是"点都在、图上没线"一直没被发现。**库侧补齐**：`QXYSeries::attachAxis` 封装（`QLineSeries/QScatterSeries/QSplineSeries.attachAxis(axis)`，native `qXYSeriesAttachAxis`）+ `QValueAxis.min()/max()` 读回（`qValueAxisMin/Max`）。**示例侧**：`TrendChart` 改为手动建轴（x 轴 1 条 + **每指标 1 条 y 轴**，℃/%/hPa 量纲差 50 倍不能共用）并在建折线时 `attachAxis`、每轮按数据 `setRange`（上下留 5% 余量）。自测新增"x/y 轴范围按数据设置"断言（从 Qt 侧读回，防回归）。
+  - **② 关掉深色主题后设置页仍是黑色**：嵌入式 QML 收不到主题（G21/G22 无属性通道）→ 改为**换皮肤文件重载**：新增 `qml/SettingsLight.qml`，`SettingsPage.applyTheme()` 按 `Theme.isDark()` 在 `Settings.qml`/`SettingsLight.qml` 间切换（幂等），并接入 `applyThemeToViews()` 广播。自测断言"深↔浅换肤 + 换肤后仍能加载"。
+  - **③ 轻提示出现在整屏右上角（应相对应用主窗口）**：新增**锚点**概念 —— `Toast.setAnchor(?QtWidget)` / 静态 `Toast.setDefaultAnchor(?QtWidget)`，定位基准优先锚点控件（屏幕坐标），锚点未设或失效时退回主屏可用区。CjDash 在主窗口初始化时 `setDefaultAnchor(Some(window))`。自测新增"轻提示落在主窗口内 + 右上角贴主窗口右边缘（留 24px）"断言。
+  - **④ 关窗后进程仍活着、自动刷新继续跑**：根因是**轻提示是独立顶层窗口**，它还在屏幕上时 Qt 的"最后一个窗口关闭即退出"不会触发；叠加"仓颉侧 `QMainWindow.close()` 是直接 delete、不发 Close 事件"，定时器仍会 tick 去刷已析构的控件（实测抛 `QLabel 底层 Qt 对象已失效` 并中断应用）。三层修复：
+    1. **库侧**：`WidgetAttribute.QuitOnClose = 76`，`Toast` 卡片设 `WA_QuitOnClose=false`（浮层不参与"最后窗口"计数）；
+    2. **示例侧**：`QMainWindow` 关闭钩子（`QtWidgetCore` 新增 `setOnCloseCapture/disconnectClose` 默认实现，此前只有 `QWidget` 类有）→ 停轮询 + `Toast.clear()` + `QApp.quit()`；
+    3. **示例侧**：`PollingService.attachWindow(host)` + `tick()` 先校验宿主是否失效（用**包装的 `isValid()`**，因为 `close()` 会 `untrackObject`，裸指针 + `isObjectAlive` 会得到"还活着"的错误结论）→ 宿主没了立即停表，绝不再碰已析构控件。
+    新增 `CJDASH_SELFTEST=quitcheck` 回归模式（宿主销毁后停表 + 再 tick 不抛异常 + `WA_QuitOnClose` 为假 + 钩子已注册）与 `visual` 视觉自检模式（按时间轴走 浅色主题 → 设置页 → 仪表盘+轻提示）。
+  - **库侧顺带补齐**：`QtWidgetCore` 补 `x()/y()`（此前只有 `QWidget` 类有，导致"按另一个控件定位"在只拿到 `QtWidget` 时做不了）；`QWidget.testAttribute(attr)` 与自由函数 `widgetHasAttribute(ptr, attr)`（`setAttribute` 的配套读回，可断言属性确实生效）；native 新增 `qXYSeriesAttachAxis`/`qValueAxisMin`/`qValueAxisMax`/`qWidgetTestAttribute` 四个导出（重编 bridge 并逐符号核对）。
+  - **Toast 释放修复**：`release()` 改为**先逐个关子控件、再关顶层窗口** —— 反过来只关 card 时，子对象被连带销毁而包装只会"标记失效"、条目留在存活表里；实测 51 轮轮询 / 10 条提示后存活表 70 → 81，修复后 `soak` 长跑**恒 59 → 59**。
+  - **自测**：`=1` 模式 **71 条**（新增折线轴范围 2 条、QML 换肤 2 条、轻提示锚点 4 条…）；`quitcheck` **5/5**；`soak` 20 秒（7 次告警）后 dispose 11 步走完、进程干净退出。
+
+- **`Toast` 轻提示重做：无边框卡片 + 九宫格定位**（需求：无边框窗口 + 自定义显示位置）：
+  - **无边框卡片**：`FramelessWindowHint | Tool | WindowStaysOnTopHint` + `WidgetAttribute.TranslucentBackground`（真圆角前提）+ `ShowWithoutActivating`（不抢焦点）；内容改为 `QHBoxLayout` 排「圆形图标 + 文案 + 「×」关闭按钮」，QSS 圆角卡片，与主流组件库的 message/notification 形态一致。
+  - **九宫格定位**：新增 `ToastPosition`（`TopLeft / Top / TopRight / CenterLeft / Center / CenterRight / BottomLeft / Bottom / BottomRight`），定位基准是**主屏可用区**（新增 `QScreen.primaryAvailableGeometry()`，排除任务栏），外边距 24px；静态入口可逐个指定 `position:`，也可 `Toast.setDefaultPosition(...)` 设全局默认（默认顶部居中），实例 API 支持运行时 `setPosition()` 立即重排。
+  - **四类配色**：新增 `ToastType`（`Success`/`Warning`/`Error`/`Info`），各自图标字形与卡片配色（浅绿/浅橙/浅红/浅灰），静态入口新增 `Toast.success` / `Toast.error`（原有 `info` / `warning` 保留）。
+  - **可观测性**：新增 `isShown()` / `windowFlags()` / `isFrameless()` / `isStaysOnTop()` / `x()/y()/width()/height()` / `currentPosition()` / `kindOf()` / `message()` / `closeButton()` 与静态 `latestKind()` / `latestPosition()`，定位与窗口形态都可断言。
+  - **兼容性**：`Toast(message, durationMs)`、`show()` / `close()` / `isClosed()`、静态 `info/warning/showThrottled/clear` 语义全部保留（`kind`/`position` 都是带默认值的命名参数），线程守卫（`show()` 必须 GUI 线程）与"回调内不释放对象"（P1-5）纪律不变。
+  - **配套库改动**（本批次同时补齐，均为"以前只能绕道"的能力）：
+    - **修正 `WindowFlags` 4 个错值**：`WindowStaysOnTopHint`（旧 4096 → **262144**，旧值其实是 `WindowTitleHint`）、`WindowMinimizeButtonHint`（8 → 16384）、`WindowMaximizeButtonHint`（16 → 32768）、`WindowCloseButtonHint`（32 → 134217728）—— 此前用它们设窗口标志**得不到预期效果且不报错**；同时补 `Widget`/`Popup`/`Tool`/`ToolTip`/`WindowTitleHint`/`WindowTransparentForInput`/`WindowDoesNotAcceptFocus`。
+    - 新增 `WidgetAttribute` 常量（`TransparentForMouseEvents`/`ShowWithoutActivating`/`TranslucentBackground`）与 `QWidget.setAttribute(attr, on!)`、`QWidget.windowFlags()`、`QWidget.adjustSize()`。
+    - 新增 `QScreen.primaryAvailableX/Y/Width/Height()` 与 `primaryAvailableGeometry()`。
+    - `QtWidgetCore` 补 `setFixedSize` 默认实现（native 早有 `qWidgetSetFixedSize`，此前只有 `QWidget` 类包了它，QLabel/QPushButton 要钉死尺寸只能绕道 min+max）。
+    - `QPushButton.click()`：以代码触发一次点击（等价用户点击），让"关闭按钮"这类交互能在自测里被真实驱动。
+  - **native 新增 8 个导出**：`qWidgetSetAttribute` / `qWidgetAdjustSize` / `qWidgetWindowFlags`、`qScreenPrimaryAvailableX/Y/Width/Height`、`qButtonClick`（重编 bridge 后逐符号核对）。
+  - **验证**：新增 `src/test/frameless_toast_test.cj`（22 条断言 / 3 个测试类）—— 无边框与置顶标志、**九宫格九种位置的几何**（贴边留边距 / 居中 / 任一位置都不越出可用区）、运行时改位置、**「×」按钮真实点击 → 隐藏**、**倒计时自动消失（事件循环实测 ~900ms）**、文案与类型、静态入口与默认位置、窗口标志常量真值、`setAttribute`/`windowFlags`/`adjustSize`/`setFixedSize`/`click()`、可用区合理性。实测：Toast 相关 **14 项全绿且连跑 2 次稳定**（展示类断言按既有约定先 `isGuiThread()` 守卫）。
+  - **文档**：新增 `docs/api/21_richwidgets.md`（Toast 完整章节 + 位置/类型表 + 实现要点）、`docs/api/01_core.md`（QWidget 窗口标志/控件属性 + 常量对照表 + **历史错值缺陷说明**、QScreen 可用区）、`docs/api/02_widgets_basic.md`（`click()` / `setFixedSize`）、`docs/api/README.md` 章节登记。
+  - **示例跟进**：`examples/CjDash` 的阈值告警提示改用 `Toast.showThrottled(..., position: ToastPosition.TopRight, kind: ToastType.Warning)` —— 右上角不挡仪表盘数值卡片，警告色与"越阈卡片变红"同色系。
+
+- **`examples/CjDash` 完成 M5（打磨：告警 / 轮询 / 主题联动，multimedia + richwidgets + core）**：
+  - **告警**：新增 `src/app/alerts.cj` —— `AlertMonitor` 用"**跃迁判定** + 冷却窗口 + `Toast.showThrottled`"三层去抖去重（轮询每秒都在跑，"越阈即报"会刷屏），只在"正常 → 越阈"时弹一次 Toast 并播一次提示音；提示音**不依赖外部资源**：`.wav` 被 `.gitignore` 排除，故首次告警时现场合成 150ms/880Hz 的 PCM（44 字节头 + 线性衰减防爆音），合成失败或音频设备不可用则**静默降级**为纯 Toast。
+  - **轮询**：新增 `src/ui/polling.cj`（`PollingService`：`QTimer` + `setOnTimeoutCapture` + 手动 `tick()`，菜单「文件 → 自动刷新（2 秒）」，每 tick 只刷新当前数据源以免 http 错误刷屏）；`QTimer` **没有 `isActive()`**，运行状态自己记。
+  - **主题联动**：`Theme.apply()` 只改 QSS，管不到自绘与图表 → 新增广播 `applyThemeToViews()`：指标板 `repaint()`（paint 时实时读 `Theme.palette()`）、折线图 `QChart.setTheme(ChartTheme.dark/light)`（注意 `setTheme` 会重排系列配色，必须再 `update(metrics)` 盖回显式折线色）。
+  - **分层调整**：`MetricSpec` / `METRIC_SPECS` 从 `chart` 迁到 `app` —— 告警也要读阈值，规格留在 `chart` 会与 `chart → app`（主题）成环；规格本就是应用级配置（卡片 / 折线 / PDF / 告警共用）。
+  - **自测（`CJDASH_SELFTEST=run`）64/64 通过**：提示音字节数 `13274 = 44 + 6615×2` 与 `RIFF/WAVE` 头；**告警状态机五步**（跃迁触发 → 持续越阈不再报 → 回落不报 → 冷却窗口内抑制 → 冷却后可再报）；轮询 `tick()` 走完整链路（采样数增长）+ 启停与间隔；**主题切换广播到 QChart（applyCount 1→2）**。
+  - **新增 `soak` 长跑模式**（`CJDASH_SELFTEST=soak`、`CJDASH_SOAK_SECS` 指定秒数）：每 500ms 轮询、每 15s 打印一行泄漏探针（`jsonHeapLiveCount()` / `aliveObjectCount()` / 采样与轮询计数）并落盘 `cjdash_soak_selftest.txt`。**实测 60 秒 = 119 轮全链路轮询 / 采样 369 条 → JSON 堆对象恒定 0、QObject 存活表恒定 46、告警 23 次**；**600 秒 = 1199 轮轮询 / 采样 3966 条 / JSON 堆全 0 / 存活表 45~46 恒定 / 告警 228 次（抑制 0）**，同期进程 RSS 采样 187 → 176 → 178 → **157 MB**（下降趋势，Toast 到点关闭后存活表条目被注销）。这两条探针正对验收点名的 G8（JSON 泄漏）与 G12（重复加载）。
+  - **修掉一处断言耦合**：M5 接入告警后，M2 的"50 轮全链路零增长"断言失败（存活表 39→43）—— 告警会惰性创建 Toast/提示音，且**静态 Toast 在没有事件循环的自测环境里不会自行关闭**。解法是给 `AlertMonitor` 加 `setEnabled(false)`，量数据链路时隔离告警（量完恢复），而不是放宽阈值。**通用教训：长跑断言要先隔离一次性惰性初始化，再量每轮增量。**
+  - **新记录 3 条语言/接口约束**（已写入示例 README）：`VoidCallback = CFunc<() -> Unit>`，仓颉侧**直接调用**回调必须写 `unsafe { cb() }`（整库风格都是把回调交给 Qt）；`Int64.parse` 失败抛异常，安全解析用 `Int64.tryParse`（`Option`）；**模块级变量必须先声明后使用**（函数可后置定义）。
+  - **门禁**：`cjfmt` 0 残留、`scripts/check-api-usage.ps1 -Scope examples/CjDash` 通过。本轮**未改动库 `src/`**。
+- **`examples/CjDash` 完成 M4（输出与混合渲染：print + qml）**：
+  - **PDF 导出**：新增 `src/report/pdf_export.cj`（`exportReportPdf` + `buildReportData`）—— `QPrinter` 直接产三页报告：① 摘要（生成时间 / 数据源 / 采样点合计 / 越阈值次数 / 每指标最新-均值-最小-最大-阈值-越阈表）② 趋势（**手绘**面积 + 折线，与屏幕指标卡共用同一套绘图工具）③ 采样明细。版心用 `pageRectF(unit: PrinterUnit.point()).adjusted(...)`（G5+G9），翻页 `printer.newPage()`。
+  - **QML 混合渲染**：新增 `src/qml/settings_page.cj`（`SettingsPage`：`QQuickWidget` 嵌入 Widgets 页签）与 `qml/Settings.qml`（自包含 QML 页 + QML 内部点击计数）。**运行时资源放示例根目录**（与 `icons/` 一致），按文件系统绝对路径加载（G12 未启用 `.rcc`）。
+  - **共用工具抽包**：新增 `src/app/draw_util.cj`，把折线/面积/色值/`fmt1` 从 `ui/metric_board.cj` 移到 `CjDash.app` —— PDF 也要画折线，放 `ui` 会与"`ui → report`（导出按钮）"形成包循环。屏幕与纸张两条渲染路径因此不会漂移。
+  - **接线**：`src/ui/main_window.cj` 三页齐备（仪表盘 / 历史 / 设置）、菜单「文件 → 导出 PDF…」真正导出到工作目录 `cjdash_report.pdf`（固定文件名，便于自动化验收；QFileDialog 会弹模态框阻塞自测）、退出按序释放 `QQuickWidget`；`src/main.cj` 自测扩到 **47 条断言**。
+  - **自测（`CJDASH_SELFTEST=run`）47/47 通过**，关键证据：PDF 导出成功 / **33 KB** / 文件头 `%PDF` / **页数 = 3（字节级数 `/Page` 排除 `/Pages`）**；QML 文件存在、**根对象已实例化**、**引擎已建立**；**QML 在位时 Widgets 侧仍可操作**（照常跑一遍取数与视图刷新）；**关闭 QML 页后主窗仍可用**。
+  - **实测纠正 3 条接口事实**（已同步进方案与示例 README）：
+    - `QPrinter.pageRectF` 的 `unit` 是**命名参数**，必须写 `pageRectF(unit: PrinterUnit.point())`（方案 4.1 原代码块写法会报 `missing argument prefix 'unit:'`，已就地修正）；
+    - **`QQuickWidget` 只有 `setSource/setSourceUrl/rootObject/setResizeMode/engine`**，**没有** `status()` / `hasErrors()` / `rootContext()` / `setContextProperty*`（那些在 `QQmlApplicationEngine` 上）→ 嵌入式 QML 查不到加载状态、也推不进值；`QQuickItem` 亦无 property getter/setter。两条均已登记为缺口 **G21 / G22**（附最小修复方案），M4 采用"自包含 QML 页 + 根对象/引擎可观测判定"绕行；
+    - PDF 页数可**字节级断言**（Qt 写出的 PDF 结构未压缩），无需引 PDF 解析库。
+  - **修掉一个自测稳定性问题**：自测原用 `removeIfExists` 删上次的 `cjdash_selftest.db`，在 run 模式下**偶发 sharing violation**（上一进程刚退出时 Windows 仍短暂持有句柄）→ 改为"打开后用 `deleteAll()` 清空"，不再删文件。
+  - **门禁**：`cjfmt` 0 残留、`scripts/check-api-usage.ps1 -Scope examples/CjDash` 通过；`cjlint` 42 条（全部为风格项，既有示例基线 69 条）。
+
+- **`examples/CjDash` 完成 M3（可视化：charts + paint 自绘）**：
+  - **图表**：新增 `src/chart/trend_chart.cj`（`TrendChart`）—— `QLineSeries` + `QChart` + `QChartView`，按指标名拆成多序列、开抗锯齿（G4）、x 轴用"距窗口起点分钟"避免直接显示 1.7e9 的原始时间戳。
+  - **自绘**：新增 `src/ui/metric_board.cj`（`MetricBoard`）—— **一个 `QEventWidget` 内并排画 N 张指标卡**：圆角底（G2）、数值（越阈值变红）、**迷你面积图**（`drawPolygon` 填充 + `drawPolyline` 描边，G3）、点击命中测试、**滚轮缩放迷你图窗口**（G11；装了回调即 `accept`，父级滚动区不再抢滚轮）。新增 `src/ui/dashboard_tab.cj` 装配仪表盘页，并改造 `src/ui/main_window.cj`（仪表盘页替换占位、数据变更统一走 `refreshDataViews()`）与 `src/main.cj`（自测扩到 38 条断言）。
+  - **自测（`CJDASH_SELFTEST=run`）38/38 通过**，关键证据：折线 3 条 / 采样点、`QChartView.renderHint(Antialiasing) == true`、指标卡 3 张、阈值越界判定、**`sendWheel` 合成滚轮 → 迷你图窗口 12→10→12（G11 端到端）**、点击命中卡片（`selected=0`）、**窗口显示后自绘回调真实执行（`paintCount()=2`）**。
+  - **落地时发现并修掉一个真实的长跑隐患**：最初每轮刷新都 `removeAllSeries()` 重建 3 条 `QLineSeries`，50 轮全链路轮询后 native 存活表从 43 涨到 189（对象被 chart 删掉、仓颉侧只标记失效不删条目 —— G14 的取舍），"无增长"断言因此失败；改为**折线创建一次 + `clear()` 重填**后恢复平稳（43→43）。**结论：长跑应用不要每轮重建 Qt 对象**，这条直接对应 M5 的"2 小时 RSS 平稳"。
+  - **本轮新增两条库侧观察（已登记为方案 0.3 的 G19/G20，均已绕行）**：
+    - **G19**：`QEventWidget.setOnPaint` **只有一个 painter 指针参数且无 capture 版** → "每张卡一个自绘控件"的自然写法需要 N 个顶层回调 + N 份全局状态；示例改用**单宿主控件一次画完**（顺带演示布局自算与命中测试）。若要支持任意数量的独立自绘控件，可补 `setOnPaintCapture(cb: (Int64) -> Unit)`（与 G11 的 `setOnWheelCapture` 同构，增 2 个导出）。
+    - **G20**：`QValueAxis` 无轴标题接口 → 轴说明只能放进 `QChart.setTitle`（native `QAbstractAxis::setTitleText` 现成，补齐成本低）。
+  - **门禁**：`cjfmt` 0 残留、`scripts/check-api-usage.ps1 -Scope examples/CjDash` 通过；`cjlint` 27 条（全部为 `G.VAR.02` / `G.NAM.02` 风格项，既有示例基线 69 条）。
+
+- **`examples/CjDash` 完成 M2（数据层：network / sql / views）**：
+  - **取数链路**：`sample` 数据源本地合成（离线兜底）/ `http` 数据源异步 GET → `parseMetrics`（`JsonScope` + G8 扁平 getter）→ `MetricStore.insertAll`（**单事务**批量写入）→ `QSqlTableModel.refresh()` → `QSortFilterProxyModel` 过滤 → `QTableView`。
+  - **新增文件**：`src/data/model.cj`（`Metric` / `DataSource` / `parseMetrics` / `sampleMetrics`）、`src/data/db.cj`（`MetricStore`：建表 + `idx_metrics_src_ts` 索引 + 展示视图 `metric_view` + 事务写入 + `count/latest/countBySource/deleteAll`）、`src/data/fetcher.cj`（`HttpFetcher`，走 G7 的 `setOnFinishedCapture`，失败经回调返回而不抛异常）、`src/app/app_state.cj`（存储 / HTTP 客户端 / 日志 / 时间戳）、`src/ui/history_tab.cj`（历史页：模型/视图/代理 + 实时过滤 + 汇总）；改造 `src/ui/main_window.cj`（数据源树带 id、刷新按钮真正取数、菜单加"清空历史"、退出按 G13 顺序释放）与 `src/main.cj`（自测扩到 30 条断言）。
+  - **自测（`CJDASH_SELFTEST=run`）30/30 通过**，关键证据：网络错误路径 `done=true ok=false err=1 Connection refused`（不崩、可重试）；**过滤 2136 行 × 40 次 < 1s**（验收要求 < 100ms/次）；**2000 轮 JSON 解析后堆对象零残留**；**50 轮全链路轮询后 `jsonHeapLiveCount()` 与 `aliveObjectCount()` 均无增长**（G8/G14 探针）；SQLite 侧在独立自测库上验证建表 + 视图 + 事务 + `latest` + 按源计数。
+  - **本轮实证的三条库侧观察（已登记为方案 0.3 的 G16~G18，均已绕行）**：
+    - **G17（所有 `QSqlTableModel` 用户都该知道）**：`QSqlTableModel` **默认按 256 行懒加载**，只调 `select()` 时 `rowCount()` 只反映已取批次 —— 实测写入 2100 行却只显示/过滤 **256 行**，行数与"过滤全量"都是错的。示例侧修法：`select()` 后循环 `canFetchMore()` / `fetchMore()` 取全（带 10000 次保护），实测 256 → 2136。
+    - **G16**：`QTableView` 无 `setColumnHidden` → 用 DB 视图投影只暴露"时间/指标/数值/单位"四列（含中文表头），不必改库。
+    - **G18**：`QLineEdit.setOnTextChanged` 无 Capture 版（`setOnReturnPressedCapture` / `setOnEditingFinishedCapture` 都有）→ 本次用 `CStringCallback` 直接拿新文本绕开。
+  - **门禁**：`cjfmt` 0 残留、`scripts/check-api-usage.ps1 -Scope examples/CjDash` 通过（0 个不存在的包/类型/方法）。`examples/` 不参与 `cjlint` 门禁；本示例 17 条告警全部是 `G.VAR.02`（作用域最小化）/`G.NAM.02`（文件名与唯一公开类型不同名）这类风格项（既有示例 `CjMusic` / `CjMonitor` 基线为 69 条），其中两处有实质意义的 `G.EXP.02/04`（浮点 `==`、带副作用实参求值顺序）已修掉。
+
+- **新增示例 `examples/CjDash` 并完成 M1（骨架与主题）**：CjDash 是"六个模块联动"的能力缺口验证示例（方案见 `examples/CjDash/CjDash_开发方案.md`），本轮先落地 M1。
+  - **工程**：`examples/CjDash/cjpm.toml` 照抄 `examples/CjMusic` 实测模板（`cjqt6 = { path = "../../" }` + `link-option = "-L../../releases/windows-x64 -lcjqt6_bridge"`），并登记进 `examples/README.md` 示例清单（原先只作为"方案文档、无工程"列出）。
+  - **M1 实现**：`src/main.cj`（入口 + 无头自测）、`src/app/palette.cj`（深/浅两套调色板——QSS 与后续 M3 自绘的**单一色值来源**）、`src/app/theme.cj`（两套 QSS + 运行时切换）、`src/ui/main_window.cj`（`QMainWindow` + 文件/视图/帮助菜单 + `QSplitter` 左右分栏 + `QTreeWidget` 数据源树 + `QTabWidget` 三页 + 状态栏）、`icons/refresh.svg`（图标走文件系统路径，不用 `.qrc`）。
+  - **无头自测**：环境变量 `CJDASH_SELFTEST=1`（结构/资源断言，**不进事件循环**）或 `=run`（额外走完整 `show → exec → 800ms 自动退出`），报告同时打印并落盘 `cjdash_selftest.txt`（同 CjMonitor：`cjpm run` 会分离启动子进程，stdout 未必回流）。实测 **11/11 PASS**，含 `QIcon(绝对路径).isNull() == false`（图标路径 + SVG 插件都正常，防静默降级）、深浅色切换改变 QSS 且可切回、`exitCode=0` 的完整启动路径。
+  - **本轮暴露并记录的写法约束**（已同步进方案 7.1 与示例 README）：`QPushButton` 点击信号是 **`setOnClick`**（不是 `setOnClicked`）且只有无参构造（文本另调 `setText`）；`QMenu.addAction` 只收 `String`，带句柄的动作要 `QAction(String)` + **`addActionPtr(ptr.getPtr())`**；`QLabel` 无 `String` 构造；**仓颉顶层声明按顺序可见（无提升）**——被类引用的回调/工具函数必须写在类之前；**命名实参要求形参声明为命名参数**（`bgBase!: Rgb`），否则报 `invalid named arguments prefix`。
+  - **门禁**：`cjfmt` 0 diff（CI 对 `examples/` 强制格式化）、`scripts/check-api-usage.ps1 -Scope examples/CjDash` 通过（0 个不存在的包 / 类型 / 方法）。
+
 - **补齐 Linux/macOS 侧示例运行链的 Qt 防护（与 `run-example.ps1` 对齐；多 Qt 机器上「窗口空白」的根因）**：
   - **`scripts/setup-qt-env.sh` 由空壳实装**：此前去掉注释后只剩 `set -e`，而根 `README.md` 与 `examples/README.md` 都教用户 `source ./scripts/setup-qt-env.sh` —— 等于「静默无效果」。现按 `setup-qt-env.ps1` 的语义实装：选定一份 Qt6（参数 > `QTDIR` > 自动探测）并导出 `QTDIR` / `PATH` / `LD_LIBRARY_PATH`（macOS 用 `DYLD_*`）/ `QT_PLUGIN_PATH` / `QT_QPA_PLATFORM_PLUGIN_PATH` / `CJQT6_ROOT`；多 Qt 并存时打印所选版本与其它可用版本；可 `source`（不污染调用者 shell），直接执行只做预览。
   - **`examples/run-example.sh` 补齐 `.ps1` 已有、`.sh` 缺失的三项能力**：① 未设 `QTDIR` 时**自动探测 Qt**（此前静默使用系统 Qt）；② 注入**插件路径**（此前只注入库路径）；③ 运行前做 **bridge ↔ Qt 运行期一致性自检**。
@@ -107,6 +224,45 @@
   - **文档**：`docs/guides/wrapper-template.md` 附录新增「GUI 对象必须在 `QApplication` 所属线程操作」铁律（含栈证据）；`.agents/skills/cjmonitor/SKILL.md` 故障速查追加同一条。
   - 后续建议（非阻塞）：桥接侧可在 `qWidgetDelete` 对非 GUI 线程改用 `deleteLater()` 排队到 app 线程（需重编桥接 + 四平台回归）。
 
+- **补齐三处「缺口 API」（CjDash 方案缺口验证 G1/G2/G6，均复用 native 既有导出，未改桥接层）**：
+  - **`QTableView` / `QTreeView` / `QListView` 新增 `setModel(modelPtr: Int64)` 重载**：此前 `setModel` 只接受 `QStandardItemModel` / `QAbstractItemModel` 对象，而 `QSqlTableModel` 与 `QSortFilterProxyModel` 都不属于这两者，**数据库模型与代理模型根本无法挂到视图上**。现直接转发 native 既有 `qTableViewSetModel` / `qTreeViewSetModel` / `qListViewSetModel`。
+  - **`QPainter` 新增 `drawRoundedRect(x, y, w, h, xRadius, yRadius)`**：native `qPainterDrawRoundedRect` 早已实现并导出，只是没有仓颉封装，导致圆角卡片一类自绘只能画直角。
+  - **`QNetworkReply` 新增 `fromPtr(p: Int64)`（借用语义）**：`setOnFinished` 回调只传 reply 指针，此前包装构造是 `internal`、包外不可用，调用方只能自建「指针 → 对象」全局表。现按库内既有惯例（`QWidget.fromPtr` / `QPainter.fromPtr`）提供借用式包装：**不接管所有权，`close()` 只标记自身关闭，既不 `delete` 也不注销对象存活表**（否则拥有者随后的 `isValid()` 会误判失效）。
+  - **验证**：`src/test/sql_views_test.cj` 新增 2 例（SQL 模型 + 代理模型挂载并断言过滤后行数、typed 重载回归）、`src/test/multimedia_paint_test.cj` 新增 1 例、`src/test/network_test.cj` 新增 1 例（借用包装 `close()` 后拥有者仍有效 → 防 double-free）。全量 `cjpm test`：**1511 例、PASSED 1435、SKIPPED 76、FAILED 0**；`cjfmt` 0 diff、`cjlint` 对改动文件 0 告警。
+
+- **补齐第二批「缺口 API」（CjDash 缺口 G4/G5，需改桥接层并重编 bridge）**：
+  - **`QChartView` 新增 `setRenderHint(hint: Int32, enabled!: Bool = true)` / `renderHint(hint: Int32): Bool`**：此前 `QChartView` 完全没有渲染提示接口（它是 `QGraphicsView` 子类，Qt 侧有该能力），图表抗锯齿开不了。新增桥接 `qChartViewSetRenderHint` / `qChartViewRenderHint`（`native/src/charts/bridge_chart.cpp`）。
+  - **`QPrinter` 新增 `pageRect(unit)` / `paperRect(unit)`（返回 `(x, y, width, height)` 四元组）与 `PrinterUnit` 单位常量类**：此前无 `pageRect`、也无 `QRectF`，排版分页只能拿整页像素 `width()/height()` 再手工"猜"页边距 —— CjMonitor 的 PDF 报告因此把版面坐标硬编码成 `left=48 / right=548`。新增桥接 `qPrinterPageRect` / `qPrinterPaperRect`（`native/src/print/bridge_print.cpp`，出参为 `double[4]`）。常量类命名为 `PrinterUnit` 而非 `Unit`，避免与仓颉内置 `Unit` 类型重名。
+  - **导出表同步**：`native/cjqt6_bridge_exports.def` 新增 4 个符号并按字母序插入。
+  - **验证**：`scripts/update-bridge.ps1` 重编并同步 `releases/windows-x64/`，并**逐符号核对新 dll 确实导出了** `qChartViewSetRenderHint` / `qChartViewRenderHint` / `qPrinterPageRect` / `qPrinterPaperRect`（防增量构建静默跳过）；`cjpm build` success；新增 3 例（`chart_test.cj::testChartViewRenderHint`、`printer_test.cj::testPrinterUnit`、`printer_test.cj::testPageRectAndPaperRect`）—— 前两例随全量跑（**1514 例 / PASSED 1437 / SKIPPED 77 / ERROR 0 / FAILED 0**），`testPageRectAndPaperRect` 按仓库惯例标 `requires_printer`，另以「从排除集移除该标签」的方式实跑通过（**26/26**，含 A4 点单位下 `pageRect ≤ paperRect` 的几何断言）。
+  - **附带发现**：全量跑期间偶发 `QSplitterTests.testReplaceWidget` / `testSaveState` 抛 `ResourceDisposedException: QSplitter 底层 Qt 对象已失效`（单跑 `*Splitter*` 19/19 通过、复跑全量 0 错）—— 该问题已在下方「修复」段的 **G14** 条目标定为「存活表地址复用误判」并修复。
+
+- **补齐第三批「缺口 API」（CjDash 缺口 G3/G7，无需改桥接层）**：
+  - **`QPainter` 新增 `drawPolygon(points, fillRule!)` / `drawPolyline(points)` / `drawConvexPolygon(points)` 与 `FillRule` 枚举**：native 的 `qPainterDrawPolygon` / `qPainterDrawPolyline` / `qPainterDrawConvexPolygon` 早已实现并导出（`native/cjqt6_bridge_exports.def` 内），只是没有仓颉封装，自绘面积图只能退化成 `QPainterPath` 逐点 `lineTo`。坐标约定为**交错数组** `[x0, y0, x1, y1, ...]`（`Array<Int32>`），点数不足时静默忽略、不崩溃。
+  - **`QNetworkReply` 新增 `setOnFinishedCapture(callback: () -> Unit)`（P1c 捕获路径）**：`setOnFinished` 只能接顶层函数（`CFunc` 不能捕获局部变量），调用方为了拿到"当前请求属于哪个数据源"之类的上下文，只能自建「指针 → 上下文」全局表。新方法按 **reply 指针** 登记闭包 + 一个顶层调度器派发（`QNetworkReply::finished` 的桥接回调本来就回传 reply 指针，故无需 native 的 id 派发管线），并在 `close()` 时注销，闭包不会因句柄被丢弃而滞留注册表。**本批全程未动桥接层**。
+  - **验证**：`src/test/multimedia_paint_test.cj` 新增 2 例（多边形/折线/凸多边形 + 退化输入不崩、`FillRule` 常量值）、`src/test/network_test.cj` 新增 1 例（`QNetworkReplyCaptureTests`：请求打到本机未监听端口 → `finished` 触发 → 断言闭包捕获的局部变量确实写入，带 30s 看门狗防挂死）。全量连跑 2 次 **1518 例 / PASSED 1441 / SKIPPED 77 / ERROR 0 / FAILED 0**；`cjfmt` 0 diff、`cjlint` 对改动文件 0 告警。
+
+- **补齐第四批「缺口 API」（CjDash 缺口 G9 / G8-兜底 / G13；纯仓颉，未动桥接层）**：
+  - **G9 几何值类型 + 便捷重载**：`src/gui/types.cj` 把既有 `Point`/`Rect` 升级为 `Equatable` 并补 `offset / adjusted / contains / toIntArray / toRectF`，新增浮点双胞胎 `PointF` / `RectF`（含 `RectF.fromTuple`，直接接住 `QPrinter.pageRect()` 的四元组）与自由函数 `pointsToIntArray`；`QPainter` 新增 `Array<Point>` / `Rect` / `RectF` 便捷重载（内部摊平后复用同一套 native 路径）；`QPrinter` 新增 `pageRectF()` / `paperRectF()`。**CjMonitor PDF 报告里 `left=48 / right=548` 的硬编码由此有了正解**：`printer.pageRectF().adjusted(48.0, 48.0, -48.0, -48.0)`。
+    实现期间被自己的测试抓到一个语义错误：`adjusted` 最初按"宽度减去两边"实现，而 Qt 语义是"参数加到四条边上"（`width += r - l`），已修正并在 `docs/api/04` 写明陷阱。
+  - **G8-兜底：`JsonScope`**（新 `src/core/json_scope.cj`）：把"登记 + 批量逆序释放"做成作用域 —— `try (scope = JsonScope()) { let root = scope.own(doc.object()); ... }`；`own()` 对已关闭对象不入册、作用域已关闭时立即释放；单个对象释放失败只计数不中断（否则后面的一起泄漏），另有 `size()` / `failureCount()` 诊断。
+  - **G13：`QSqlTableModel <: QtResource`**：补 `owned` / 借用语义、`fromPtr`（**必须 `trackObject`**，G14 血泪）、公开 `checkValid()` 与 `isClosed()` / `isValid()`；确立 **`view → proxy → source model → db`** 释放顺序规矩（写进类注释与 `docs/api/18_sql.md`）。
+  - **顺带修掉一个跨切面缺陷**：`QtResource` 此前**没有**继承 `std.core.Resource`，而 `try (r = ...)` 认的正是后者 —— 即"QtResource 支持 try-with-resources"这句注释**从未成立**（库内只有注释这么写过，无任何真实用例）。现改为 `QtResource <: Resource`，**所有**封装类（含 `QSqlTableModel`、`JsonScope`）都真正获得 RAII 能力。
+  - **验证**：新增 14 例（`gui_geometry_test.cj` 5 例；`json_scope_test.cj` 5 例，含 **10000 轮零残留**循环；`multimedia_paint_test.cj` +1 便捷重载；`sql_views_test.cj` +3，含 try-with-resources 与释放顺序）。全量 **1532 例 / PASSED 1455 / SKIPPED 77 / ERROR 0 / FAILED 0**；`cjfmt` 0 diff、`cjlint` 告警总数保持 27 条基线不变。
+  - **G8 的量化说明（重要）**：决策文档原拟"循环 10000 次断言**存活表计数**稳定"，但核对发现 **JSON 类型是值类型、按 G14 铁律不进存活表**（对非 QObject `trackObject` 是 UB），所以存活表计数**看不到** JSON 泄漏。本轮改为断言"登记项一个不剩"这条纪律；native 堆对象的定量证明需要专门计数器，随第五批（扁平 getter）一起加。
+- **补齐第五批「缺口 API」（CjDash 缺口 G8 / G11 / G12 + 两个定量探针；一次重编 bridge）**：
+  - **G8 扁平取值**：`QJsonObject` 新增 `getString(key)` / `getInt(key, defaultVal!)` / `getDouble(key, defaultVal!)` / `getBool(key, defaultVal!)`，`QJsonArray` 新增 `getStringAt(index)` / `getIntAt(index, defaultVal!)` / `getDoubleAt(index, defaultVal!)`。native 侧（`bridge_json.cpp`）**直接取值、不产生 QJson 堆对象** —— 此前 `value(key)` / `at(index)` / `object()` / `array()` / `toObject()` / `toArray()` 每调用一次都 `new` 一个堆对象，必须逐个 `close()`，漏一个就泄漏。
+    - **签名注意**：`defaultVal` 是**命名参数**（仓颉的默认值只允许用于命名参数，非命名参数写 `= 默认值` 会报 `expected ',' or ')'`），故定义为 `defaultVal!: Int64 = 0`；调用写 `getInt("code")`（用默认值）或 `getInt("code", defaultVal: -1)`（覆盖）。
+  - **G8 定量探针**：新增导出 `qJsonHeapLiveCount`（JSON 堆对象"已 new 未 delete"计数）；`bridge_json.cpp` 内全部 JSON 堆对象的构造/析构统一收口到 `jsonHeapNew` / `qJson*Delete`，计数才闭合（**后续新增构造点请勿直接 `new`**）。
+  - **G14 定量探针**：新增导出 `qAliveObjectCount`（native 存活表条目数）与仓颉侧 `aliveObjectCount()`，用于断言"反复 create/close 不应导致存活表无界增长"。
+  - **G11 滚轮回调**：`QEventWidget` 新增 `setOnWheel(CFunc<(Int32,Int32,Int32)->Unit>)` / `setOnWheelCapture((Int32,Int32,Int32)->Unit)`（**可捕获局部变量**）/ `clearWheelCallback()` / `sendWheel(delta, x, y)`（合成事件，自动化测试用）；native 侧新增 `qEventWidgetSetOnWheel` / `SetOnWheelCapture` / `ClearWheelCallback` / `SendWheel` 四个导出。
+    - **语义**：**装了回调即视为该控件自行处理滚轮** —— 事件会被 `accept()`，不再向父级冒泡（Ctrl+滚轮缩放自绘图表正是这个需求）；未装回调时保持 Qt 默认（`ignore()` → 由父级滚动区处理）。`QWidget::wheelEvent` 会 `ignore()` 撤销 accept，故装了回调的路径**不再回调基类实现**。
+    - 捕获版按控件指针登记闭包（native 只存顶层调度器，事件到达时回传控件指针作 key，与 network 的 `setOnFinishedCapture` 同思路），`close()` / `clearAllCallbacks()` 一并注销。
+  - **G12 运行时 `.rcc`**：新增桥接文件 `native/src/core/bridge_resource.cpp`（`qResourceRegister` / `qResourceUnregister` / `qResourceExists`；**本仓库是列举式源文件列表，新 `.cpp` 必须同步加入 `CMakeLists.txt` 的 `CORE_SOURCES`，否则静默不编译**），仓颉侧新增 `cjqt6.resource.ResourcePack`（`register/unregister/isRegistered/getPath`、幂等）与自由函数 `resourceExists(path)`。此前仓库**没有任何 `.qrc`/`.rcc` 链路**，`qrc:/...` 在运行时无处可寻，QML / 图标 / 样式表只能以松散文件 + 绝对路径加载。
+    - **实测纠正一处认知**：Qt 的 `QResource::registerResource` **只认二进制 `.rcc`** —— 把 XML `.qrc` 直接传进去返回 false 且资源不可见（Qt 6.9.1 独立 C++ 探针实测），必须先用 `rcc --binary` 编译。
+  - **导出表同步**：`native/cjqt6_bridge_exports.def` 新增 16 个符号（G8 七个 getter + 两个计数器 + G11 四个 + G12 三个），重编并同步 `releases/windows-x64/` 后**逐符号核对 dll 确实导出**（防增量构建静默跳过）。
+  - **验证**：新增 19 例，全部通过 —— `resource_pack_test.cj` 6 例（注册/注销闭环、幂等、缺文件降级、`resourceExists` 与真实文件一致、**50 轮注册/注销引用计数不漂移**）、`events_wheel_test.cj` 7 例（CFunc 收到正确 delta/坐标、捕获版读到局部变量、直连与捕获并存、清除后不再投递、销毁后不投递、无回调无副作用、`clearAllCallbacks` 一并清理）、`json_flat_test.cj` 6 例（对象/数组取值语义与默认值、与 `value()+toX()` 路径等价、**一万轮扁平读取堆对象零增长**、**2000 轮 JsonScope 遍历零残留**、150 轮 create/delete 存活表不增长）。`cjfmt` 0 diff、`cjlint` 告警总数保持 27 条基线。
+
 ### 工具
 
 - **新增 `scripts/check-api-usage.ps1`（findings P3-1 的 API 存在性门禁）**：以 `src/` 的声明建立符号表，检验示例与测试代码引用的 API 是否真实存在——三级校验：**包名**（`import cjqt6.process.*` 这类不存在的包）、**类型名**（`QXxx` 公共类型）、**方法名**（同文件内 `let x = QType(...)` 的可推导接收者，以及 `QType.method(...)` 静态调用）。已做降噪：剥离行/块注释与**多行字符串**（QSS 文案内的 `QTabBar` 等不再误报）、类型名要求 `Q` + 大写 + 小写（排除 `QSS_*` 常量）、局部变量表**按函数作用域**重置且按行就近生效、方法查询**沿继承链与 `extend` 块**展开。
@@ -115,6 +271,14 @@
   - 实测：`examples/` + `src/test/` 共 137 个文件**零误报**；对第 4 节记录的错误写法（`import cjqt6.process.*`、`QLabel.setMinimumWidth`、`QLabel.setFixedWidth`、`QChartView.fromChart`）**4/4 全部报出**并返回退出码 1。
 
 ### 修复
+
+- **修复存活表地址复用误判（CjDash 缺口验证 G14；表现为随机、与用例顺序相关的失败）**：
+  - **现象**：全量测试偶发 2 例 ERROR —— `QSplitterTests.testReplaceWidget` / `testSaveState` 抛 `ResourceDisposedException: QSplitter 底层 Qt 对象已失效`；单跑 `*Splitter*` **19/19 通过**、复跑全量 0 错。
+  - **根因（已确定性复现）**：native 存活表 `g_aliveObjs`（`native/src/core/bridge_core.cpp`）以**原生地址**为键，`destroyed` 回调只把条目「标记为死」而**不删除条目**（保留是为了继续支撑级联失效检测），而 `qIsObjectAlive` 对**未注册**地址的语义是「视为存活」。两者叠加：**任何不注册存活表的包装路径**，只要其原生对象恰好落在某个已销毁对象用过的地址上（分配器复用地址极常见），`isValid()` / `checkValid()` 就会把它判成「底层 Qt 对象已失效」。此前 `QSplitter.createHorizontal/Vertical`、`QWidget.fromPtr`、`QMenuBar/QStatusBar/QMenu/QAction(ptr)`、`QQmlContext.fromPtr`、`QQuickItem.fromPtr`、`QNetworkReply.fromPtr` 这些**静态工厂与借用构造**路径都漏了注册。
+  - **复现用例**：`src/test/reverse_invalidation_test.cj::testAddressReuseMustNotMisjudgeFreshWrapper` —— 制造一条死条目 → 让 `createHorizontal` 的包装拿到复用地址 → 断言 `isValid()`。修复前**首发即命中**（诊断输出 `地址复用观察=1 次，误判=1 次`），修复后恒通过。
+  - **修法**：凡是 QObject 包装，**创建时一律 `trackObject(ptr)`**（借用包装的 `close()` 不 `untrackObject`，释放责任留给拥有者）；已在上列 9 处落实。`QThreadPool.globalInstance()` 属有意的「单例借用不注册」（全局池活到进程退出，不存在地址复用），保持不变。
+  - **验证**：全量连跑 3 次 **1515 例 / PASSED 1438 / SKIPPED 77 / ERROR 0 / FAILED 0**；`cjfmt` 0 diff；`cjlint` 告警总数不变（27 条既有告警）。
+  - **文档**：`docs/guides/wrapper-template.md` 新增「存活表铁律（G14）」段落与所有权表新行（从指针创建包装必须注册）。
 
 - **`QEventWidget` 补齐通用控件能力（findings P0-2）**：`src/core/events.cj` 新增 `setStyleSheet` / `styleSheet` / `setMinimumSize` / `setMaximumSize` / `setVisible` / `isVisible` / `setEnabled` / `isEnabled` / `width` / `height`。此前 `QEventWidget`（自绘 `setOnPaint` 的唯一入口）缺少这些能力，导致自绘画布无法设最小尺寸、无法取自身宽高做坐标换算。复用 native 既有 `qWidget*` 导出（声明集中在 `src/core/common.cj`），**未改桥接层**。
 - **暴露跨包可用的控件尺寸查询（findings P0-3）**：`src/core/widget.cj` 新增 `public func widgetWidth(ptr: Int64)` / `widgetHeight(ptr: Int64)`。`foreign func` 无法跨包可见，此前每个要用尺寸的包都只能自行重复声明 `qWidgetWidth`/`qWidgetHeight`。

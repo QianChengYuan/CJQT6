@@ -153,6 +153,17 @@ public class QTreeView <: QtWidget {
         }
     }
 
+    /// 从原生指针挂载任意模型（QSqlTableModel / QSortFilterProxyModel / 自定义模型等）
+    ///
+    /// 视图只引用模型、**不接管所有权**：调用方须保证模型生命周期覆盖视图使用期，
+    /// 并在不再需要时自行 `close()`。
+    public func setModel(modelPtr: Int64): Unit {
+        checkValid()
+        unsafe {
+            qTreeViewSetModel(ptr, modelPtr)
+        }
+    }
+
     /// 设置自绘委托（QStyledItemDelegate，自定义单元格绘制/尺寸）
     public func setItemDelegate(delegate: QStyledItemDelegate): Unit {
         checkValid()

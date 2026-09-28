@@ -390,7 +390,8 @@ request.close()
 
 ## QNetworkReply - 网络响应
 
-网络请求的响应对象，由 `QNetworkAccessManager` 的请求方法返回。**不可直接构造**。
+网络请求的响应对象，由 `QNetworkAccessManager` 的请求方法返回。**不可直接构造**；
+如需把回调收到的 reply 指针还原为对象，用借用式静态构造 `QNetworkReply.fromPtr(ptr)`。
 
 ```cangjie
 let reply = manager.get(request)
@@ -425,10 +426,13 @@ reply.close()  // 释放资源（内部使用 deleteLater 保证线程安全）
 | `abort()` | 中止请求 |
 | `url(): String` | 获取请求 URL |
 | `setOnFinished(callback: Int64Callback)` | 请求完成回调（参数为 reply 指针） |
+| `setOnFinishedCapture(callback: () -> Unit)` | 请求完成回调（**可捕获局部变量**，P1c 捕获路径）；闭包不带参数，按 reply 指针登记、`close()` 时自动注销 |
+| `QNetworkReply.fromPtr(p: Int64): QNetworkReply` | 从原生指针**借用**包装（静态方法）：不接管所有权，`close()` 只标记自身关闭、不删除底层对象 |
 | `getPtr(): Int64` | 获取指针 |
-| `close()` | 释放资源 |
+| `close()` | 释放资源（借用包装调用时只标记关闭） |
 
-> 注意：`setOnFinished` 回调参数为底层 reply 指针（Int64），若需访问封装对象请在闭包外捕获 reply 引用；回调内请勿直接 `close()` 该对象。
+> 注意：`setOnFinished` 回调参数为底层 reply 指针（Int64）。要在回调内访问封装对象，可①在闭包外捕获 reply 引用，或②用 `QNetworkReply.fromPtr(replyPtr)` 借用包装（推荐，回调与调用方解耦）。
+> **释放责任**：借用包装与该 reply 的拥有者（`QNetworkAccessManager.get()` 的返回值）共用同一个底层对象，**只能由拥有者 `close()`**；借用包装调用 `close()` 不会 `delete`，也不会注销对象存活表。
 
 ---
 

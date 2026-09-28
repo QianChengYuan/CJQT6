@@ -69,12 +69,18 @@ public class EditStrategy {
 }
 
 /// SQL 表格数据模型，将数据库表映射为可编辑的表格数据（常与 QTableView 配合）
-public class QSqlTableModel {
+///
+/// **释放顺序规矩（不可违反）**：`proxy → source model → 数据库连接`。
+/// Qt 里 view 不拥有 model、proxy 不拥有 source，所以先关 proxy（它会解绑 source），
+/// 再关 source，最后关 `QSqlDatabase`；顺序颠倒会让 proxy 持有已释放的 source 指针。
+public class QSqlTableModel <: QtResource {
     private var ptr: Int64 = 0
     private var closed: Bool = false
+    /// 是否拥有原生对象所有权（`fromPtr` 包装的指针为 false，close() 只标记关闭不删除）
+    private var owned: Bool = true
 
     /// throws: ResourceDisposedException 对象已释放或底层 Qt 对象失效时抛出
-    private func checkValid(): Unit {
+    public func checkValid(): Unit {
         if (ptr == 0 || closed) {
             throw ResourceDisposedException("QSqlTableModel already deleted")
         }
@@ -89,6 +95,24 @@ public class QSqlTableModel {
             withCString(dbName) {c => ptr = qSqlTableModelCreate(0, c)}
         }
         trackObject(ptr)
+    }
+
+    /// 私有构造：`owned` 决定是否接管原生对象所有权
+    private init(p: Int64, owned: Bool) {
+        this.ptr = p
+        this.owned = owned
+        if (owned) {
+            trackObject(p)
+        }
+    }
+
+    /// 从原生指针包装（**借用**：不接管所有权，`close()` 只标记关闭、不删除底层对象）
+    ///
+    /// 借用包装同样要注册存活表 —— 漏注册会在地址复用撞上陈旧死条目时被误判为失效（G14）。
+    public static func fromPtr(p: Int64): QSqlTableModel {
+        let m = QSqlTableModel(p, false)
+        trackObject(p)
+        m
     }
 
     /// 设置要映射的数据库表名
@@ -251,8 +275,15 @@ public class QSqlTableModel {
     }
 
     /// 释放资源
+    ///
+    /// 借用包装（`fromPtr` 创建）只标记自身关闭，不删除底层对象、也不注销对象存活表。
     public func close(): Unit {
         if (!closed && ptr != 0) {
+            if (!owned) {
+                ptr = 0
+                closed = true
+                return
+            }
             if (!isObjectAlive(ptr)) {
                 untrackObject(ptr)
                 ptr = 0
@@ -264,5 +295,15 @@ public class QSqlTableModel {
             ptr = 0
             closed = true
         }
+    }
+
+    /// 是否已关闭（资源已释放）
+    public func isClosed(): Bool {
+        closed
+    }
+
+    /// 检查对象有效性（未关闭且底层 Qt 对象仍存活）
+    public func isValid(): Bool {
+        !closed && ptr != 0 && isObjectAlive(ptr)
     }
 }

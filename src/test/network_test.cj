@@ -696,6 +696,117 @@ class QNetworkAccessManagerTests {
         @ExpectThrows[ResourceDisposedException](mgr.get(req))
         req.close()
     }
+
+    /// QNetworkReply.fromPtr 借用语义：把回调参数（reply 指针）还原成可调用对象，
+    /// 且借用包装的 close() 不得删除底层对象、不得注销存活表
+    @TestCase
+    func testReplyFromPtrBorrowSemantics() {
+        let mgr = QNetworkAccessManager()
+        // 只创建请求不跑事件循环，因此不会有真实网络活动
+        let reply = mgr.get(QNetworkRequest("http://127.0.0.1:1/")) // cjlint-ignore !G.OTH.03 测试用本机地址
+        @Expect(reply.getPtr() != 0, true)
+
+        let borrowed = QNetworkReply.fromPtr(reply.getPtr())
+        @Expect(borrowed.getPtr(), reply.getPtr())
+        @Expect(borrowed.isValid(), true)
+
+        borrowed.close() // 借用包装：只标记自身关闭
+        @Expect(borrowed.isClosed(), true)
+        @Expect(reply.isValid(), true) // 拥有者仍有效（未被误删、未被误注销）
+        @Expect(reply.getPtr() != 0, true)
+
+        reply.close() // 由拥有者释放
+        @Expect(reply.isValid(), false)
+        mgr.close()
+    }
+}
+
+// =====================================================================
+// QNetworkReply finished 的「可捕获闭包」回调（P1c 捕获路径）
+//
+// 背景：CFunc 不能捕获局部变量，过去想在 finished 里带上"当前请求对应哪个数据源"
+// 只能自建"指针 → 上下文"全局表；setOnFinishedCapture 让闭包直接捕获局部变量。
+// 用例设计：请求打到本机未监听端口 → 连接被立即拒绝 → finished 立刻触发，
+// 无需真实网络，也不需要外网。
+// =====================================================================
+var gCaptureFiredCount: Int32 = 0
+var gCapturedId: Int64 = -1
+var gCapturedTag: Int32 = 0
+
+@Test
+class QNetworkReplyCaptureTests {
+    private static var guiEnv: ?GUITestEnvironment = None
+    private static var watchdog: ?QTimer = None
+
+    @BeforeAll
+    static func setupGUI(): Unit {
+        let env = GUITestEnvironment.getInstance()
+        env.setupEnvironment()
+        guiEnv = Some(env)
+    }
+
+    @AfterAll
+    static func teardownGUI(): Unit {
+        disarmWatchdog()
+        if (let Some(env) <- guiEnv) {
+            env.teardownEnvironment()
+        }
+    }
+
+    /// 看门狗：只是"绝不挂死"的安全网（实测本机连接被拒约需 4s 才回调，
+    /// 故留足余量避免把正常路径误判成超时）
+    static func armWatchdog(ms: Int32): Unit {
+        let w = QTimer()
+        w.setInterval(ms)
+        w.setOnTimeout({=> QApp.quit()})
+        w.start()
+        watchdog = Some(w)
+    }
+
+    static func disarmWatchdog(): Unit {
+        if (let Some(w) <- watchdog) {
+            w.stop()
+            w.close()
+            watchdog = None
+        }
+    }
+
+    /// 闭包可直接捕获局部变量（这是 setOnFinished 做不到的）
+    @TestCase
+    func testFinishedCaptureCanCaptureLocalContext() {
+        gCaptureFiredCount = 0
+        gCapturedId = -1
+        gCapturedTag = 0
+
+        let mgr = QNetworkAccessManager()
+        let reply = mgr.get(QNetworkRequest("http://127.0.0.1:1/")) // cjlint-ignore !G.OTH.03 测试用本机地址
+        @Expect(reply.getPtr() != 0, true)
+
+        let localId: Int64 = 42 // ← 局部变量，CFunc 无法捕获
+        let localTag: Int32 = 7
+        reply.setOnFinishedCapture(
+            {
+                =>
+                    gCapturedId = localId // 捕获生效才能写入
+                    gCapturedTag = localTag
+                    gCaptureFiredCount += 1
+                    QApp.quit()
+            }
+        )
+
+        armWatchdog(30000)
+        if (let Some(env) <- guiEnv) {
+            env.exec() // 阻塞到 finished 回调里 QApp.quit()
+        }
+        disarmWatchdog()
+
+        @Expect(gCaptureFiredCount, 1)
+        @Expect(gCapturedId, 42)
+        @Expect(gCapturedTag, 7)
+
+        reply.close() // 拥有者释放；同时注销注册表里的闭包
+        mgr.close()
+    }
 }
 
 // =====================================================================

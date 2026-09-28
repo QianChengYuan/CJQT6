@@ -17,6 +17,7 @@
 #include <QtCharts/QLineSeries>
 #include <QtCharts/QValueAxis>
 #include <QPen>
+#include <QPainter>
 #include <QtCharts/QAbstractSeries>
 #include <QtCharts/QAbstractAxis>
 #include <QtCharts/QBarCategoryAxis>
@@ -123,6 +124,23 @@ void qChartViewSetChart(int64_t ptr, int64_t chartPtr) {
     if (view && chart) view->setChart(chart);
 }
 
+// 渲染提示（抗锯齿等）：hint 取值对齐 QPainter::RenderHint，enabled 传 0/1
+void qChartViewSetRenderHint(int64_t ptr, int32_t hint, int32_t enabled) {
+    QChartView* view = reinterpret_cast<QChartView*>(ptr);
+    if (view) {
+        view->setRenderHint(static_cast<QPainter::RenderHint>(hint), enabled != 0);
+    }
+}
+
+// 查询某渲染提示是否开启，返回 0/1
+int32_t qChartViewRenderHint(int64_t ptr, int32_t hint) {
+    QChartView* view = reinterpret_cast<QChartView*>(ptr);
+    if (view && view->renderHints().testFlag(static_cast<QPainter::RenderHint>(hint))) {
+        return 1;
+    }
+    return 0;
+}
+
 // ============================================================
 // QLineSeries
 // ============================================================
@@ -184,6 +202,27 @@ void qLineSeriesClear(int64_t ptr) {
     if (series) {
         series->clear();
     }
+}
+
+// 绑定坐标轴：手动 addAxis 后必须 attachAxis，序列才会被绘制。
+// 任意 QXYSeries（QLineSeries/QScatterSeries/QSplineSeries）通用。
+void qXYSeriesAttachAxis(int64_t seriesPtr, int64_t axisPtr) {
+    QXYSeries* series = reinterpret_cast<QXYSeries*>(seriesPtr);
+    QAbstractAxis* axis = reinterpret_cast<QAbstractAxis*>(axisPtr);
+    if (series && axis) {
+        series->attachAxis(axis);
+    }
+}
+
+// 读回轴范围（自测可断言"范围确实按数据设进去了"）
+double qValueAxisMin(int64_t ptr) {
+    QValueAxis* axis = reinterpret_cast<QValueAxis*>(ptr);
+    return axis ? axis->min() : 0.0;
+}
+
+double qValueAxisMax(int64_t ptr) {
+    QValueAxis* axis = reinterpret_cast<QValueAxis*>(ptr);
+    return axis ? axis->max() : 0.0;
 }
 
 // ============================================================

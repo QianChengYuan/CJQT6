@@ -75,10 +75,12 @@ Qt 目录的确定顺序：`-QtDir` 参数 → 环境变量 `QTDIR` → 常见�
 | `signal_smoke` | 信号桥接无头冒烟测试 | 无窗口，适合 CI / 无显示器环境 |
 | `bench` | 信号 / FFI 性能基准 | 控制台输出 |
 | `ui2cj_demo` | Qt Designer `.ui` → 仓颉脚手架 | 需要 `tools/ui2cj` |
+| `toast_demo` | Toast 卡片独立验证（点按钮弹卡片 + 实时状态面板 + **窗口内浮层**兜底路） | 排查"轻提示看不见"专用；`TOASTDEMO_AUTO=1` 每 2 秒在三拍间循环（定时器弹 / 模拟点按钮 / 窗口内浮层），据此判断是哪一种窗口在你的环境上不了屏 |
 | `CjMonitor` | 系统监控台（性能与实时性压测项目） | 有自己的 README 与规则集 |
+| `CjDash` | 本地数据仪表盘（能力缺口验证示例） | M1~M5 全部完成（自测 64/64 + `soak` 长跑）；支持 `CJDASH_SELFTEST`（`1` / `run` / `soak`）无头自测 |
 
 **子目录工程**：`qq_chat_lan/server`（先启动服务端）、`qq_chat_lan/client`。
-**非工程目录**：`resource/`（素材）、`CjDash/`（方案文档，无 cjpm 工程）。
+**非工程目录**：`resource/`（素材）。
 
 ---
 

@@ -45,8 +45,11 @@ printer.setDoubleSidedPrinting(true)
 | `colorMode(): Int32` | 获取颜色模式 |
 | `setDoubleSidedPrinting(enable: Bool)` | 设置双面打印 |
 | `doubleSidedPrinting(): Bool` | 是否双面打印 |
-| `width(): Int32` | 获取页面宽度 |
-| `height(): Int32` | 获取页面高度 |
+| `width(): Int32` | 获取页面宽度（整页像素） |
+| `height(): Int32` | 获取页面高度（整页像素） |
+| `pageRect(unit: Int32)` | 可打印区域（不含页边距），返回 `(x, y, width, height)`；单位见 `PrinterUnit` |
+| `paperRect(unit: Int32)` | 纸张区域（含页边距），返回 `(x, y, width, height)`；单位见 `PrinterUnit` |
+| `pageRectF(unit!)` / `paperRectF(unit!)` | 上面两者的**浮点矩形版**（G9，返回 `cjqt6.gui.RectF`）；`unit` 命名参数默认 `PrinterUnit.point()` |
 | `resolution(): Int32` | 获取分辨率 |
 | `setResolution(dpi: Int32)` | 设置分辨率 |
 | `printerName(): String` | 获取打印机名称 |
@@ -71,6 +74,19 @@ printer.setDoubleSidedPrinting(true)
 | `PageSize.a4()` / `PageSize.letter()` / `PageSize.legal()` / `PageSize.a3()` / `PageSize.a5()` / `PageSize.b4()` / `PageSize.b5()` | 页面大小 |
 | `PageOrientation.portrait()` / `PageOrientation.landscape()` | 页面方向 |
 | `ColorMode.grayScale()` / `ColorMode.color()` | 颜色模式 |
+| `PrinterUnit.millimeter()` / `point()` / `inch()` / `pica()` / `didot()` / `cicero()` / `devicePixel()` | `pageRect` / `paperRect` 的坐标单位（对齐 `QPrinter::Unit`；类名不叫 `Unit` 以免与仓颉内置 `Unit` 类型重名） |
+
+**排版分页示例**（基于可打印区域计算，勿再用整页像素硬编码页边距）:
+```cangjie
+let printer = QPrinter()
+printer.setOutputFormat(OutputFormat.pdfFormat())
+printer.setOutputFileName("report.pdf")
+printer.setPageSize(PageSize.a4())
+
+let (px, py, pw, ph) = printer.pageRect(PrinterUnit.point())   // A4 点单位约 595 × 842，减去页边距
+let painter = QPainter(printer.getPtr())
+// ... 在 [px, py, px + pw, py + ph] 内排版 ...
+```
 
 ---
 

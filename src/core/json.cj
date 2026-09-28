@@ -38,6 +38,15 @@ foreign func qJsonObjectIsEmpty(ptr: Int64): Bool
 
 foreign func qJsonObjectKeyAt(ptr: Int64, index: Int32): CString
 
+// 扁平取值（G8）：直接在 C++ 侧取值，不产生 QJson 堆对象
+foreign func qJsonObjectGetString(ptr: Int64, key: CString): CString
+
+foreign func qJsonObjectGetInt(ptr: Int64, key: CString, defaultVal: Int64): Int64
+
+foreign func qJsonObjectGetDouble(ptr: Int64, key: CString, defaultVal: Float64): Float64
+
+foreign func qJsonObjectGetBool(ptr: Int64, key: CString, defaultVal: Bool): Bool
+
 foreign func qJsonArrayCreate(): Int64
 
 foreign func qJsonArrayDelete(ptr: Int64): Unit
@@ -51,6 +60,13 @@ foreign func qJsonArraySize(ptr: Int64): Int32
 foreign func qJsonArrayIsEmpty(ptr: Int64): Bool
 
 foreign func qJsonArrayRemoveAt(ptr: Int64, index: Int32): Unit
+
+// 扁平取值（G8）：直接在 C++ 侧取值，不产生 QJson 堆对象
+foreign func qJsonArrayGetString(ptr: Int64, index: Int32): CString
+
+foreign func qJsonArrayGetInt(ptr: Int64, index: Int32, defaultVal: Int64): Int64
+
+foreign func qJsonArrayGetDouble(ptr: Int64, index: Int32, defaultVal: Float64): Float64
 
 foreign func qJsonValueCreateNull(): Int64
 
@@ -93,6 +109,18 @@ foreign func qJsonValueIsObject(ptr: Int64): Bool
 foreign func qJsonValueIsBool(ptr: Int64): Bool
 
 foreign func qJsonValueIsDouble(ptr: Int64): Bool
+
+// 测试用定量探针（G8）
+foreign func qJsonHeapLiveCount(): Int64
+
+/// 当前存活（已 new 未 delete）的 JSON 堆对象数（测试用定量探针）
+///
+/// JSON 的 `object()/array()/value()/at()/toObject()/toArray()` 每层都会 new 一个
+/// 堆对象，漏 `close()` 就泄漏。正常遍历一轮后本计数应回到基线（不增），
+/// 由此可把"close 纪律"变成可断言的数字。
+public func jsonHeapLiveCount(): Int64 {
+    unsafe { qJsonHeapLiveCount() }
+}
 
 // ============================================================
 // JsonType - JSON 值类型常量
@@ -371,6 +399,57 @@ public class QJsonObject <: QtResource {
         }
     }
 
+    // ========== 扁平取值（G8） ==========
+    // 说明：`value(key)` 会 new 一个 QJsonValue 返回，链式遍历必须逐个 close()；
+    // 只读一层字段时用以下 getter —— 不产生 QJson 堆对象，也就不必考虑释放。
+    // 取值失败（键不存在/类型不符）返回默认值，取字符串失败返回空串。
+
+    /// 读取字符串字段
+    public func getString(key: String): String {
+        checkValid()
+        unsafe {
+            let c = LibC.mallocCString(key)
+            let cstr = qJsonObjectGetString(ptr, c)
+            LibC.free(c)
+            let result = cstr.toString()
+            freeBridgeString(cstr)
+            result
+        }
+    }
+
+    /// 读取整数字段；键不存在或类型不符返回 `defaultVal`（命名参数，默认 0）
+    public func getInt(key: String, defaultVal!: Int64 = 0): Int64 {
+        checkValid()
+        unsafe {
+            let c = LibC.mallocCString(key)
+            let r = qJsonObjectGetInt(ptr, c, defaultVal)
+            LibC.free(c)
+            r
+        }
+    }
+
+    /// 读取浮点字段；键不存在或类型不符返回 `defaultVal`（命名参数，默认 0.0）
+    public func getDouble(key: String, defaultVal!: Float64 = 0.0): Float64 {
+        checkValid()
+        unsafe {
+            let c = LibC.mallocCString(key)
+            let r = qJsonObjectGetDouble(ptr, c, defaultVal)
+            LibC.free(c)
+            r
+        }
+    }
+
+    /// 读取布尔字段；键不存在或类型不符返回 `defaultVal`（命名参数，默认 false）
+    public func getBool(key: String, defaultVal!: Bool = false): Bool {
+        checkValid()
+        unsafe {
+            let c = LibC.mallocCString(key)
+            let r = qJsonObjectGetBool(ptr, c, defaultVal)
+            LibC.free(c)
+            r
+        }
+    }
+
     /// 获取底层指针
     public func getPtr(): Int64 {
         ptr
@@ -449,6 +528,34 @@ public class QJsonArray <: QtResource {
     public func removeAt(index: Int32): Unit {
         checkValid()
         unsafe { qJsonArrayRemoveAt(ptr, index) }
+    }
+
+    // ========== 扁平取值（G8） ==========
+    // 与 QJsonObject 扁平取值同理：`at(index)` 会 new 一个 QJsonValue，
+    // 只读一层元素时用以下 getter，不产生堆对象。
+    // 越界/类型不符返回默认值，取字符串失败返回空串。
+
+    /// 读取字符串元素
+    public func getStringAt(index: Int32): String {
+        checkValid()
+        unsafe {
+            let cstr = qJsonArrayGetString(ptr, index)
+            let result = cstr.toString()
+            freeBridgeString(cstr)
+            result
+        }
+    }
+
+    /// 读取整数元素；越界或类型不符返回 `defaultVal`（命名参数，默认 0）
+    public func getIntAt(index: Int32, defaultVal!: Int64 = 0): Int64 {
+        checkValid()
+        unsafe { qJsonArrayGetInt(ptr, index, defaultVal) }
+    }
+
+    /// 读取浮点元素；越界或类型不符返回 `defaultVal`（命名参数，默认 0.0）
+    public func getDoubleAt(index: Int32, defaultVal!: Float64 = 0.0): Float64 {
+        checkValid()
+        unsafe { qJsonArrayGetDouble(ptr, index, defaultVal) }
     }
 
     /// 获取底层指针

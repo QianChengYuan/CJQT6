@@ -11,6 +11,7 @@
 - [手动释放规则](#手动释放规则)
 - [内存泄漏检测](#内存泄漏检测)
 - [最佳实践](#最佳实践)
+- [运行时资源包（.rcc）](#运行时资源包rcc)
 
 ## 概述
 
@@ -463,6 +464,46 @@ func riskyOperation() {
     }
 }
 ```
+
+## 运行时资源包（.rcc）
+
+前面几节讲的是"怎么释放 Qt 对象"，本节讲"怎么把资源文件（QML / 图标 / 样式表 / 翻译）随程序分发并找到它们"。
+
+**背景**：Qt 的 `qrc:/...` 路径来自**编译进程序的资源包**，它不属于文件系统 —— 程序必须先注册 `.rcc`
+包，`":/..."` 路径才存在。CJQT6 用 `ResourcePack`（`cjqt6.resource`）完成注册/注销。
+
+```cangjie
+import cjqt6.resource.*
+
+// 资源包由 Qt 自带的 rcc 生成：
+//   rcc --binary -o app.rcc app.qrc
+// app.qrc 形如：
+//   <RCC><qresource prefix="/qml"><file>Settings.qml</file></qresource></RCC>
+let pack = ResourcePack("./res/app.rcc")
+if (pack.register()) {
+    // 之后即可用 ":/..." 路径访问包内资源
+    engine.loadUrl("qrc:/qml/Settings.qml")
+    quickWidget.setSourceUrl("qrc:/qml/Settings.qml")
+}
+// 退出前注销（幂等；未注册时 unregister 返回 false）
+pack.unregister()
+```
+
+| 成员 | 说明 |
+|------|------|
+| `ResourcePack(path: String)` | 构造（相对路径按进程当前工作目录解析） |
+| `register(): Bool` | 注册资源包；**已注册时直接返回 true 且不重复注册**（防 Qt 引用计数漂移） |
+| `unregister(): Bool` | 注销；未注册时返回 false（幂等） |
+| `isRegistered(): Bool` | 本实例的注册状态 |
+| `getPath(): String` | 资源包路径 |
+| `resourceExists(path: String): Bool` | 自由函数：`":/qml/Settings.qml"` 是否存在（等价 `QFile::exists`） |
+
+注意事项：
+
+1. **Qt 资源系统是进程级全局状态**：同一文件重复注册会递增 Qt 内部引用计数，因此请成对使用 `register/unregister`；
+2. **只认二进制 `.rcc`**：把 XML `.qrc` 直接交给注册接口**不生效**（Qt 6.9.1 实测返回 false 且资源不可见），必须先用 `rcc --binary` 编译；
+3. **注册前可先探测**：`resourceExists(":/...")` 在注册前为 false，可用于决定"走资源包还是降级为文件系统路径"；
+4. 单测见 `src/test/resource_pack_test.cj`（含 50 轮注册/注销的引用计数不漂移断言）。
 
 ## 总结
 

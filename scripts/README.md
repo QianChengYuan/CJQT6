@@ -135,6 +135,12 @@ scripts/
 
 > `fix-throws-annotations.ps1` 已归档到 `oneoff/`(一次性 codemod,任务完成),见目录树。
 
+### 8. 诊断工具(1 个)
+
+| 脚本 | 用途 | 备注 |
+|---|---|---|
+| `dump-window-frames.ps1` | 抓某进程顶层窗口的**自身渲染结果** | 用 Win32 `PrintWindow`，因此能抓到**分层窗口**（`WA_TranslucentBackground` 的无边框浮层）——普通截屏 API（`CopyFromScreen`/`BitBlt`）抓这类窗口是空的。排查"浮层到底画没画出来"（如 Toast 卡片底板透明）时用；`-All` 抓该进程所有可见窗口、`-Hwnd 0x…` 指定窗口、`-Desktop` 改用桌面截屏（更接近"眼睛看到什么"，普通窗口/子控件适用）。示例：`pwsh -File scripts\dump-window-frames.ps1 -ProcessName main -All -Desktop` |
+
 ## 共享函数库(`lib/`)
 
 ### bash:`common.sh`

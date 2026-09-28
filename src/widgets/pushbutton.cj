@@ -11,6 +11,9 @@ foreign func qButtonConnectClicked(ptr: Int64, callback: VoidCallback): Unit
 
 foreign func qButtonDisconnectClicked(ptr: Int64): Unit
 
+// 以代码触发一次点击（等价用户点击）
+foreign func qButtonClick(ptr: Int64): Unit
+
 foreign func qButtonSetIcon(ptr: Int64, iconPath: CString): Unit
 
 foreign func qButtonSetIconSize(ptr: Int64, width: Int32, height: Int32): Unit
@@ -261,6 +264,17 @@ public class QPushButton <: QtWidget {
             qButtonConnectClickedId(ptr, id)
         }
         return SignalConnection.createCapturing(ptr, SIGNAL_CLICKED, WIDGET_TYPE_BUTTON, id)
+    }
+
+    /// 以代码触发一次点击（等价用户点击，会发出 `clicked` 信号）
+    ///
+    /// 用途：自动化测试里驱动按钮交互（如轻提示的"关闭"按钮），
+    /// 也便于脚本化演示；注意与 `setChecked` 不同，它走完整 clicked 链路。
+    public func click(): Unit {
+        checkValid()
+        unsafe {
+            qButtonClick(ptr)
+        }
     }
 
     /// 断开点击信号

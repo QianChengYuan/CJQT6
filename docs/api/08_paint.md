@@ -462,6 +462,7 @@ painter.end()
 | `setOpacity(o: Float32)` | 设置透明度 |
 | `drawLine(x1, y1, x2, y2)` | 绘制线条 |
 | `drawRect(x, y, w, h)` | 绘制矩形 |
+| `drawRoundedRect(x, y, w, h, xRadius, yRadius)` | 绘制圆角矩形（半径为 `Float32`，传 0 即直角） |
 | `drawEllipse(x, y, w, h)` | 绘制椭圆 |
 | `drawCircle(cx, cy, r)` | 绘制圆 |
 | `drawArc(x, y, w, h, start, span)` | 绘制弧 |
@@ -470,6 +471,15 @@ painter.end()
 | `drawTextRect(x, y, w, h, flags, s)` | 在矩形区域内绘制文本，`flags` 传入文本对齐位标志 |
 | `drawPixmap(x, y, p)` | 绘制 QPixmap |
 | `drawImage(x, y, i)` | 绘制 QImage |
+| `drawPolygon(points, fillRule!)` | 绘制多边形（闭合 + 填充）；`points` 为交错坐标 `Array<Int32>` = `[x0, y0, x1, y1, ...]`，不足 3 个点静默忽略；`fillRule` 默认 0（`FillRule.OddEvenFill`） |
+| `drawPolyline(points)` | 绘制折线（不闭合、不填充）；`points` 含义同上，至少 2 个点 |
+| `drawConvexPolygon(points)` | 绘制凸多边形（要求输入确为凸多边形，比 `drawPolygon` 快） |
+| `drawPolygon(points: Array<Point>, fillRule!)` | 多边形便捷重载（G9）：`Point` 数组，内部经 `pointsToIntArray` 摊平成交错数组走同一路径 |
+| `drawPolyline(points: Array<Point>)` | 折线便捷重载（G9） |
+| `drawConvexPolygon(points: Array<Point>)` | 凸多边形便捷重载（G9） |
+| `drawRect(r: Rect)` / `drawRect(r: RectF)` | 矩形便捷重载（G9）；`RectF` 四舍五入取整 |
+| `drawRoundedRect(r: Rect, xRadius, yRadius)` / `drawRoundedRect(r: RectF, xRadius, yRadius)` | 圆角矩形便捷重载（G9） |
+| `drawTextRect(r: Rect, flags, s)` | 矩形区域内绘制文本便捷重载（G9） |
 | `drawPath(p)` | 绘制路径 |
 | `fillPath(p, b)` | 使用画刷填充路径 |
 | `fillRect(x, y, w, h, b)` | 使用画刷填充矩形 |
@@ -490,6 +500,19 @@ painter.end()
 | `SmoothPixmapTransform` | 平滑像素变换 |
 | `HighQualityAntialiasing` | 高质量抗锯齿 |
 | `NonCosmeticDefaultPen` | 非装饰默认笔 |
+
+**FillRule 枚举值**（`drawPolygon` 的填充规则，对齐 `Qt::FillRule`）:
+| 枚举值 | 值 | 说明 |
+|--------|----|------|
+| `OddEvenFill` | 0 | 奇偶填充（默认） |
+| `WindingFill` | 1 | 非零环绕填充 |
+
+```cangjie
+// 交错坐标：[x0, y0, x1, y1, x2, y2]
+painter.drawPolygon([10, 10, 100, 10, 55, 100])
+painter.drawPolygon([10, 10, 100, 10, 55, 100], fillRule: FillRule.WindingFill.value)
+painter.drawPolyline([10, 110, 60, 90, 110, 110])
+```
 
 > 说明：当前封装里的 `QPainter` 不是通过终结器自动释放的；如果你是从外部指针创建，通常只需直接使用，不要手动 `delete()`。在普通场景下，仍应在不再使用时显式释放像 `QPen`、`QBrush`、`QFont`、`QPixmap` 这类对象。
 ---

@@ -2,6 +2,8 @@ package cjqt6.print
 
 import cjqt6.core.*
 import cjqt6.widgets.QTextEdit
+// G9：pageRectF / paperRectF 返回 cjqt6.gui.RectF（纯值类型）
+import cjqt6.gui.*
 
 // QPrinter - 打印机
 foreign func qPrinterCreate(): Int64
@@ -19,6 +21,10 @@ foreign func qPrinterOutputFileName(ptr: Int64): CString
 foreign func qPrinterSetPageSize(ptr: Int64, pageSize: Int32): Unit
 
 foreign func qPrinterPageSize(ptr: Int64): Int32
+
+foreign func qPrinterPageRect(ptr: Int64, unit: Int32, out: CPointer<Float64>): Unit
+
+foreign func qPrinterPaperRect(ptr: Int64, unit: Int32, out: CPointer<Float64>): Unit
 
 foreign func qPrinterSetOrientation(ptr: Int64, orientation: Int32): Unit
 
@@ -160,6 +166,31 @@ public class ColorMode {
     }
 }
 
+// 页面坐标单位（对齐 QPrinter::Unit；不叫 Unit 以免与仓颉内置 Unit 类型重名）
+public class PrinterUnit {
+    public static func millimeter(): Int32 {
+        0
+    }
+    public static func point(): Int32 {
+        1
+    }
+    public static func inch(): Int32 {
+        2
+    }
+    public static func pica(): Int32 {
+        3
+    }
+    public static func didot(): Int32 {
+        4
+    }
+    public static func cicero(): Int32 {
+        5
+    }
+    public static func devicePixel(): Int32 {
+        6
+    }
+}
+
 /// 打印机
 public class QPrinter <: QtResource {
     private var ptr: Int64 = 0
@@ -216,6 +247,49 @@ public class QPrinter <: QtResource {
 
     public func pageSize(): Int32 {
         unsafe { qPrinterPageSize(ptr) }
+    }
+
+    /// 可打印区域（不含页边距），返回 (x, y, width, height)
+    ///
+    /// `unit` 传 `PrinterUnit.millimeter()` 等单位常量；排版分页应基于该区域计算，
+    /// 而不是用 `width()`/`height()` 的整页像素再手工"猜"页边距。
+    public func pageRect(unit: Int32): (Float64, Float64, Float64, Float64) {
+        checkValid()
+        unsafe {
+            let buf = LibC.malloc<Float64>(count: 4)
+            qPrinterPageRect(ptr, unit, buf)
+            let result = (buf.read(0), buf.read(1), buf.read(2), buf.read(3))
+            LibC.free(buf)
+            return result
+        }
+    }
+
+    /// 纸张区域（含页边距），返回 (x, y, width, height)
+    public func paperRect(unit: Int32): (Float64, Float64, Float64, Float64) {
+        checkValid()
+        unsafe {
+            let buf = LibC.malloc<Float64>(count: 4)
+            qPrinterPaperRect(ptr, unit, buf)
+            let result = (buf.read(0), buf.read(1), buf.read(2), buf.read(3))
+            LibC.free(buf)
+            return result
+        }
+    }
+
+    /// 可打印区域（浮点矩形版，G9）。`unit` 默认取 `PrinterUnit.point()`（值 1）。
+    ///
+    /// 排版分页的推荐写法（替代硬编码页边距）：
+    /// ```cangjie
+    /// let area = printer.pageRectF(PrinterUnit.point()).adjusted(48.0, 48.0, -48.0, -48.0)
+    /// // 之后一律用 area.x / area.right() / area.width 计算，换纸张/换单位都不用改
+    /// ```
+    public func pageRectF(unit!: Int32 = 1): RectF {
+        RectF.fromTuple(pageRect(unit))
+    }
+
+    /// 纸张区域（浮点矩形版，G9）；`unit` 默认取 `PrinterUnit.point()`（值 1）
+    public func paperRectF(unit!: Int32 = 1): RectF {
+        RectF.fromTuple(paperRect(unit))
     }
 
     public func setOrientation(orientation: Int32): Unit {
