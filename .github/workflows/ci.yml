@@ -224,7 +224,7 @@ jobs:
 
       - name: 评论覆盖率到 PR(sticky comment,自动覆盖上一次)
         if: github.event_name == 'pull_request' && success()
-        uses: marocchino/sticky-pull-request-comment@v3
+        uses: marocchino/sticky-pull-request-comment@v4
         continue-on-error: true
         with:
           header: coverage
